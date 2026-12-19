@@ -1,0 +1,64 @@
+# LiteLLM gateway: the app asks for an alias, this file decides which model serves it.
+# Switching models is a change here (and a restart of the gateway), not a code change.
+#
+# The app talks Anthropic format (POST /v1/messages). LiteLLM translates for
+# non-Anthropic backends, so an alias can point at OpenAI, Gemini, Bedrock or Ollama.
+
+model_list:
+  # Default for every agent (LLM_MODEL=agent-default)
+  - model_name: agent-default
+    litellm_params:
+      model: anthropic/claude-opus-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  # Cheap and fast: a good fit for triage/routing
+  - model_name: agent-fast
+    litellm_params:
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  # Judge for LLM-as-judge evals: deliberately not the agent's model
+  - model_name: judge
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  # Fallback target when agent-default errors (see router_settings)
+  - model_name: agent-backup
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+
+  # Offline canned reply, for testing the gateway path without spending tokens
+  - model_name: gateway-test
+    litellm_params:
+      model: anthropic/claude-haiku-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      mock_response: "ROUTE: escalation_agent | URGENCY: low | CONFIDENCE: 0.50 | REASONING: gateway test"
+
+  # Examples for model benchmarking. Uncomment, set the key, restart the gateway.
+  # - model_name: candidate-openai
+  #   litellm_params:
+  #     model: openai/gpt-5
+  #     api_key: os.environ/OPENAI_API_KEY
+  # - model_name: candidate-local
+  #   litellm_params:
+  #     model: ollama/qwen3:8b
+  #     api_base: http://host.docker.internal:11434
+
+router_settings:
+  # Retry on the backup alias when the primary fails (errors, overload)
+  fallbacks:
+    - agent-default: ["agent-backup"]
+  num_retries: 2
+  timeout: 120
+
+litellm_settings:
+  # Drop request params a backend doesn't support instead of failing the call
+  drop_params: true
+
+general_settings:
+  # Clients authenticate with this key (the Anthropic SDK sends it as x-api-key)
+  master_key: os.environ/LITELLM_MASTER_KEY
+  # Spend budgets and per-key limits need a database (database_url); add Postgres
+  # to docker-compose to turn them on.

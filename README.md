@@ -218,6 +218,25 @@ make test-evaluation
 make evaluate
 ```
 
+### Switching models: the LiteLLM gateway
+
+Agents ask for a model alias; `litellm_config.yaml` decides which model serves it. Aliases
+ship for `agent-default` (Opus 5.5), `agent-fast` (Haiku 5.5), `judge` (Sonnet 5.5), a
+fallback, and `gateway-test`, which returns a canned reply without spending tokens.
+
+```bash
+# .env: LITELLM_MASTER_KEY, ANTHROPIC_API_KEY, and
+#   LLM_GATEWAY_URL=http://localhost:4000  LLM_GATEWAY_KEY=<same as LITELLM_MASTER_KEY>
+#   LLM_MODEL=agent-default  LLM_AGENT_MODELS={"triage": "agent-fast"}
+docker compose up -d litellm
+make run
+```
+
+To try another model, point an alias at it in `litellm_config.yaml` (OpenAI, Gemini, Bedrock
+and Ollama examples are commented in) and restart the gateway: no code change. The gateway
+handles fallbacks and retries, and reports each call's cost, which the app uses for its
+cost metrics. Spend budgets need a database behind the gateway (not set up yet).
+
 ### Refund approvals (human in the loop)
 
 The billing agent never refunds on its own. It files a request that a person approves or rejects:
@@ -328,7 +347,8 @@ Key environment variables:
 
 - `ANTHROPIC_API_KEY`: Your Anthropic API key (or leave unset and run `ant auth login`)
 - `LLM_MODEL` / `LLM_EFFORT`: Model (default `claude-opus-5-5`) and reasoning effort
-- `ANTHROPIC_BASE_URL`: Point at a LiteLLM proxy to route through a gateway
+- `LLM_AGENT_MODELS`: Per-agent model overrides as JSON, e.g. `{"triage": "claude-haiku-5-5"}`
+- `LLM_GATEWAY_URL` / `LLM_GATEWAY_KEY`: Route every model call through the LiteLLM gateway
 - `USE_MOCK_LLM`: Canned offline responses instead of the real model (tests force this on)
 - `APP_ENV`: Environment (development/staging/production)
 - `LOG_LEVEL`: Logging level (INFO/DEBUG/WARNING/ERROR)

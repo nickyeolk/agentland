@@ -137,14 +137,21 @@ def record_tool_error(tool: str, error_type: str) -> None:
     tool_error_count.labels(tool=tool, error_type=error_type).inc()
 
 
-def record_llm_usage(model: str, prompt_tokens: int, completion_tokens: int, agent: Optional[str] = None) -> None:
+def record_llm_usage(
+    model: str,
+    prompt_tokens: int,
+    completion_tokens: int,
+    agent: Optional[str] = None,
+    cost: Optional[float] = None,
+) -> None:
     """Record LLM token usage and estimate cost."""
     llm_tokens_used.labels(model=model, type="prompt").inc(prompt_tokens)
     llm_tokens_used.labels(model=model, type="completion").inc(completion_tokens)
 
-    from src.llm.token_counter import calculate_cost
+    if cost is None:
+        from src.llm.token_counter import calculate_cost
 
-    cost = calculate_cost(prompt_tokens, completion_tokens, model)
+        cost = calculate_cost(prompt_tokens, completion_tokens, model)
 
     if agent:
         llm_api_cost.labels(agent=agent).inc(cost)

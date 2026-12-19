@@ -2,7 +2,7 @@
 Token counting utilities for cost estimation.
 """
 
-from typing import Dict
+from typing import Dict, Optional
 
 
 def estimate_tokens(text: str) -> int:
@@ -75,6 +75,7 @@ class TokenUsageTracker:
         prompt_tokens: int,
         completion_tokens: int,
         model: str = "claude-opus-5-5",
+        cost: Optional[float] = None,
     ) -> Dict[str, float]:
         """
         Track a single LLM call.
@@ -87,7 +88,8 @@ class TokenUsageTracker:
         Returns:
             Dictionary with usage stats
         """
-        cost = calculate_cost(prompt_tokens, completion_tokens, model)
+        if cost is None:
+            cost = calculate_cost(prompt_tokens, completion_tokens, model)
 
         self.total_prompt_tokens += prompt_tokens
         self.total_completion_tokens += completion_tokens

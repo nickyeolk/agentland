@@ -132,6 +132,90 @@ over real-world data. Keep the existing support triage as a smoke test / "hello 
 
 ---
 
+## 2b. Genuinely agentic use cases (added 2026-12-19)
+
+The use cases above all need RAG, tools, web search and code, but most of them can be written as
+a fixed pipeline (retrieve → fetch data → compute → write). A use case is genuinely agentic only
+when the pipeline can't be written in advance.
+
+**The test:** could you list the tool calls before seeing any data? If yes, it's a pipeline. It's
+agentic when:
+1. the next step depends on what the last step found, and the number of steps varies by case;
+2. the search space is too large to query exhaustively (a transaction graph, a log store), so the
+   agent must choose where to look;
+3. it forms hypotheses, tests them and drops the wrong ones;
+4. it must judge when it has enough evidence to stop.
+
+**Re-checking the earlier picks:**
+- *Scenario & Opportunity Analyst* as specified is mostly a pipeline in disguise: the steps for
+  "impact of oil at $110" are knowable up front. It only becomes agentic as an open-ended hunt
+  ("find what's mispriced and why"), which is hard to grade.
+- *Supply Chain War Room*: the stockout simulation is a pipeline. The agentic part is discovering
+  hidden multi-tier exposure (news reveals a sub-supplier you didn't know you depended on).
+
+### Candidates that pass the test
+
+**A. Financial-crime investigator (recommended).** Starts from a transaction-monitoring alert.
+The agent follows the money hop by hop, choosing which counterparties to expand based on what it
+finds; reads the customer's KYC file and the bank's AML policy and typology guides (RAG); checks
+adverse media and sanctions (web search); runs Python to test for patterns (cycles, fan-in,
+structuring); decides which typology fits and drafts a suspicious-activity narrative. A human
+decides whether to file.
+- *Ground truth:* IBM's AMLworld synthetic transactions ([IBM/AML-Data](https://github.com/IBM/AML-Data),
+  [paper](https://arxiv.org/abs/2306.16424)) label laundering transactions and model eight
+  typologies (fan-out, fan-in, gather-scatter, scatter-gather, cycles, random, bipartite, stack).
+  Scored on: did it find the laundering accounts, name the right typology, and not accuse
+  innocent ones. Data licence: CDLA-Sharing-1.0.
+- *Corporate appeal:* McKinsey estimates banks put 10–15% of staff on KYC/AML
+  ([McKinsey](https://www.mckinsey.com/capabilities/risk-and-resilience/our-insights/is-agentic-ai-a-financial-crime-game-changer));
+  surveys report many firms piloting agents for screening but few in production
+  ([SecureWorld summary](https://www.secureworld.io/industry-news/agentic-ai-financial-crime-reality-check)).
+- *Agent Ops richness:* highly variable trajectories, cost blow-ups on large histories, mandatory
+  human sign-off, audit trail and explainability for regulators.
+- *Gap:* synthetic accounts have no real news. Serve adverse media from a local corpus of planted
+  articles behind the search tool; this also gives a natural prompt-injection test (plant a
+  malicious article).
+
+**B. Incident root-cause investigator (strong runner-up).** A demo microservice app with injected
+faults; the agent queries metrics, logs and traces, runs `kubectl`/shell diagnostics, reads
+runbooks and post-mortems (RAG), searches vendor docs and known issues, then names the root cause
+and proposes a fix for a human to apply.
+- *Ground truth:* the injected fault. Benchmarks exist: Microsoft's
+  [AIOpsLab](https://www.microsoft.com/en-us/research/publication/aiopslab-a-holistic-framework-for-evaluating-ai-agents-for-enabling-autonomous-cloud)
+  (fault injection, detection to mitigation tasks) and IBM's ITBench (SRE, compliance and FinOps
+  scenarios) ([comparison](https://arxiv.org/html/2603.00468)).
+- Best fit for bash; dogfoods the same observability stack. Appeals to IT/ops more than business.
+
+**C. Business data investigator.** "Why did fees for merchant X jump?" over payments data plus a
+written manual: read the docs, explore, compute, verify. Ready-made benchmark:
+[DABstep](https://huggingface.co/blog/dabstep) from Adyen and Hugging Face, 450+ tasks from real
+operational workloads, CC BY 4.0, with hard tasks that top agents mostly failed at launch. Weak on
+web search; best used as an eval for a data-analysis sub-agent.
+
+**D. Cyber threat investigator.** Investigate an alert across security logs, pivoting on
+indicators. Benchmark: Microsoft's
+[ExCyTIn-Bench](https://arxiv.org/abs/2507.14201) (57 Sentinel log tables, questions generated from
+incident graphs, partial credit per investigative step). Strong CISO appeal; least connected to the
+finance theme.
+
+**E. Counterparty due diligence.** Resolve an entity, walk its ownership chain, screen sanctions
+and adverse media. Agentic, but free registry data is thin and ground truth is weak.
+
+| | Agentic depth | RAG | Tools | Web | Code/bash | Ground truth | Corporate appeal | Data effort |
+|---|---|---|---|---|---|---|---|---|
+| **A. Financial crime** | ●●● | ●●● | ●●● | ●●○ (simulated) | ●●● | ●●● | ●●● | ●●○ |
+| **B. Incident RCA** | ●●● | ●●○ | ●●● | ●●○ | ●●● | ●●● | ●●○ | ●○○ (heavy setup) |
+| C. Data investigator | ●●○ | ●●○ | ●●○ | ●○○ | ●●● | ●●● | ●●○ | ●●● (ready-made) |
+| D. Threat investigator | ●●● | ●●○ | ●●● | ●●○ | ●●○ | ●●● | ●●● | ●●○ |
+| E. Due diligence | ●●● | ●●○ | ●●○ | ●●● | ●○○ | ●○○ | ●●○ | ●○○ |
+
+**Recommendation:** A. It keeps the finance and risk framing, has labelled ground truth, and needs
+human sign-off by nature. It also makes the book's key architecture question testable: build a
+fixed pipeline version and an agent version, run both on the same labelled alerts, and see whether
+the autonomy pays for its cost.
+
+---
+
 ## 3. Architectures to compare on the same golden set
 
 Running several architectures against the same eval set is the most valuable experiment the lab

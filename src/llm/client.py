@@ -2,8 +2,9 @@
 LLM client wrapper with observability and retry logic.
 
 Two backends:
-- AnthropicClient: the real Claude API via the official SDK. Point
-  ANTHROPIC_BASE_URL at a LiteLLM proxy to route through a gateway.
+- AnthropicClient: the real Claude API via the official SDK, either direct
+  or through a LiteLLM gateway (LLM_GATEWAY_URL), which serves model aliases
+  defined in litellm_config.yaml.
 - MockAnthropicClient: keyword-based canned responses for offline tests
   (USE_MOCK_LLM=true).
 """
@@ -34,6 +35,7 @@ class LLMResponse:
         completion_tokens: int,
         model: str,
         stop_reason: str = "end_turn",
+        cost: Optional[float] = None,
     ):
         self.content = content
         self.prompt_tokens = prompt_tokens
@@ -41,6 +43,7 @@ class LLMResponse:
         self.total_tokens = prompt_tokens + completion_tokens
         self.model = model
         self.stop_reason = stop_reason
+        self.cost = cost  # set when the gateway reports it
 
     def dict(self) -> Dict[str, Any]:
         """Convert to dictionary."""
@@ -57,6 +60,15 @@ class LLMResponse:
 
 
 REFUSAL_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+def _gateway_cost(headers: Any) -> Optional[float]:
+    """Cost in USD as computed by a LiteLLM gateway, if one answered."""
+    value = headers.get("x-litellm-response-cost") if headers is not None else None
+    try:
+        return float(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
 
 
 class AnthropicClient:
@@ -76,10 +88,13 @@ class AnthropicClient:
         max_retries: int = 2,
         effort: str = "medium",
         refusal_fallback: bool = True,
+        via_gateway: bool = False,
     ):
         self.model = model
         self.effort = effort
-        self.refusal_fallback = refusal_fallback
+        self.via_gateway = via_gateway
+        # Through a gateway, fallbacks are the gateway's job (router_settings.fallbacks)
+        self.refusal_fallback = refusal_fallback and not via_gateway
         client_kwargs: Dict[str, Any] = {"timeout": timeout, "max_retries": max_retries}
         if api_key:
             client_kwargs["api_key"] = api_key
@@ -93,9 +108,10 @@ class AnthropicClient:
         messages: List[Dict[str, str]],
         max_tokens: int = 4096,
         temperature: float = 0.0,  # ignored: current models reject sampling params
+        model: Optional[str] = None,
     ) -> LLMResponse:
         params: Dict[str, Any] = {
-            "model": self.model,
+            "model": model or self.model,
             "max_tokens": max_tokens,
             "system": system,
             "messages": messages,
@@ -103,13 +119,14 @@ class AnthropicClient:
         }
         try:
             if self.refusal_fallback:
-                response = await self._client.beta.messages.create(
+                raw = await self._client.beta.messages.with_raw_response.create(
                     betas=[REFUSAL_FALLBACK_BETA],
                     fallbacks="default",
                     **params,
                 )
             else:
-                response = await self._client.messages.create(**params)
+                raw = await self._client.messages.with_raw_response.create(**params)
+            response = await raw.parse()
         except anthropic.RateLimitError as e:
             raise LLMRateLimitError(f"Rate limited: {e.message}") from e
         except anthropic.APITimeoutError as e:
@@ -138,6 +155,7 @@ class AnthropicClient:
             stop_reason=response.stop_reason,
             prompt_tokens=prompt_tokens,
             completion_tokens=usage.output_tokens,
+            gateway_cost=_gateway_cost(raw.headers),
         )
 
         return LLMResponse(
@@ -146,6 +164,7 @@ class AnthropicClient:
             completion_tokens=usage.output_tokens,
             model=response.model,
             stop_reason=response.stop_reason,
+            cost=_gateway_cost(raw.headers),
         )
 
 
@@ -168,6 +187,7 @@ class MockAnthropicClient:
         messages: List[Dict[str, str]],
         max_tokens: int = 4096,
         temperature: float = 0.0,
+        model: Optional[str] = None,
     ) -> LLMResponse:
         """
         Generate a response (mocked).
@@ -209,7 +229,7 @@ class MockAnthropicClient:
             content=mock_response,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
-            model=self.model,
+            model=model or self.model,
         )
 
     def _generate_mock_response(self, user_message: str, system: str) -> str:
@@ -368,17 +388,24 @@ class LLMClient:
         self.usage_tracker = TokenUsageTracker()
 
         # Initialize client (mock or real)
-        self.mode = "mock" if settings.use_mock_llm else "anthropic"
+        self.mode = (
+            "mock" if settings.use_mock_llm
+            else "gateway" if settings.llm_gateway_url
+            else "anthropic"
+        )
+        self.agent_models = dict(settings.llm_agent_models or {})
         if settings.use_mock_llm:
             self.client = MockAnthropicClient(
                 api_key=settings.anthropic_api_key,
                 model=self.model,
             )
         else:
+            via_gateway = bool(settings.llm_gateway_url)
             self.client = AnthropicClient(
-                api_key=settings.anthropic_api_key,
+                api_key=settings.llm_gateway_key if via_gateway else settings.anthropic_api_key,
                 model=self.model,
-                base_url=settings.anthropic_base_url,
+                base_url=settings.llm_gateway_url,
+                via_gateway=via_gateway,
                 timeout=self.timeout,
                 max_retries=settings.llm_max_retries,
                 effort=settings.llm_effort,
@@ -388,7 +415,8 @@ class LLMClient:
             "llm_client_initialized",
             mode=self.mode,
             model=self.model,
-            base_url=settings.anthropic_base_url,
+            agent_models=self.agent_models,
+            gateway=settings.llm_gateway_url,
         )
 
     @retry_on_llm_error
@@ -414,14 +442,15 @@ class LLMClient:
         Raises:
             LLMError: On API errors
         """
+        model = self.model_for(agent_name)
         with trace_span(
             "llm.generate",
-            {"llm.model": self.model, "agent": agent_name or "unknown"},
+            {"llm.model": model, "llm.mode": self.mode, "agent": agent_name or "unknown"},
         ):
             try:
                 logger.info(
                     "llm_request_started",
-                    model=self.model,
+                    model=model,
                     agent=agent_name,
                     system_length=len(system),
                     message_length=len(user_message),
@@ -436,25 +465,30 @@ class LLMClient:
                     messages=messages,
                     max_tokens=self.max_tokens,
                     temperature=self.temperature,
+                    model=model,
                 )
 
-                # Track usage
+                # Price by the model that actually served the call; prefer the
+                # gateway's own figure when it reports one.
                 usage = self.usage_tracker.track(
                     response.prompt_tokens,
                     response.completion_tokens,
-                    self.model,
+                    response.model,
+                    cost=response.cost,
                 )
 
                 # Record metrics
                 record_llm_usage(
-                    model=self.model,
+                    model=response.model,
                     prompt_tokens=response.prompt_tokens,
                     completion_tokens=response.completion_tokens,
                     agent=agent_name,
+                    cost=usage["cost"],
                 )
 
                 # Add to span
                 add_span_attributes(
+                    llm_served_model=response.model,
                     llm_response_length=len(response.content),
                     llm_prompt_tokens=response.prompt_tokens,
                     llm_completion_tokens=response.completion_tokens,
@@ -463,7 +497,8 @@ class LLMClient:
 
                 logger.info(
                     "llm_request_completed",
-                    model=self.model,
+                    model=model,
+                    served_by=response.model,
                     agent=agent_name,
                     prompt_tokens=response.prompt_tokens,
                     completion_tokens=response.completion_tokens,
@@ -475,7 +510,7 @@ class LLMClient:
             except Exception as e:
                 logger.error(
                     "llm_request_failed",
-                    model=self.model,
+                    model=model,
                     agent=agent_name,
                     error=str(e),
                     error_type=type(e).__name__,
@@ -483,6 +518,10 @@ class LLMClient:
                 if isinstance(e, LLMError):
                     raise
                 raise LLMError(f"LLM generation failed: {str(e)}") from e
+
+    def model_for(self, agent_name: Optional[str]) -> str:
+        """The model (or gateway alias) this agent should use."""
+        return self.agent_models.get(agent_name or "", self.model)
 
     def get_usage_summary(self) -> Dict[str, float]:
         """

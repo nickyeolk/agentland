@@ -3,7 +3,7 @@ Application configuration management using Pydantic Settings.
 Loads configuration from environment variables with type validation.
 """
 
-from typing import Literal, Optional
+from typing import Dict, Literal, Optional
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -32,13 +32,24 @@ class Settings(BaseSettings):
         description="Anthropic API key. If unset, the SDK falls back to ANTHROPIC_AUTH_TOKEN "
         "or an `ant auth login` profile.",
     )
-    anthropic_base_url: Optional[str] = Field(
+    llm_gateway_url: Optional[str] = Field(
         default=None,
-        description="Override the API base URL, e.g. a LiteLLM proxy (http://localhost:4000)",
+        description="LiteLLM gateway root, e.g. http://localhost:4000. When set, every model "
+        "call goes through the gateway and model names are its aliases.",
+    )
+    llm_gateway_key: Optional[str] = Field(
+        default=None,
+        description="Key the gateway accepts (its LITELLM_MASTER_KEY or a virtual key)",
     )
     llm_model: str = Field(
         default="claude-opus-5-5",
-        description="LLM model to use",
+        description="Default model for every agent: a Claude model ID, or a gateway alias "
+        "such as agent-default when LLM_GATEWAY_URL is set",
+    )
+    llm_agent_models: Dict[str, str] = Field(
+        default_factory=dict,
+        description='Per-agent overrides as JSON, e.g. {"triage": "agent-fast"}. '
+        "Agents: triage, billing, technical, account, escalation.",
     )
     llm_max_tokens: int = Field(default=4096, description="Maximum tokens for LLM")
     llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = Field(

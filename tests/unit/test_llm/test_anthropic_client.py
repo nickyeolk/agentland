@@ -37,13 +37,23 @@ def _response(stop_reason="end_turn", content=None):
     )
 
 
-def _client(refusal_fallback=True):
-    client = AnthropicClient(api_key="test-key", model="claude-opus-5-5", refusal_fallback=refusal_fallback)
-    create = AsyncMock(return_value=_response())
-    if refusal_fallback:
-        client._client.beta.messages.create = create
+def _raw(response, headers=None):
+    return SimpleNamespace(headers=headers or {}, parse=AsyncMock(return_value=response))
+
+
+def _client(refusal_fallback=True, via_gateway=False, headers=None):
+    client = AnthropicClient(
+        api_key="test-key",
+        model="claude-opus-5-5",
+        refusal_fallback=refusal_fallback,
+        via_gateway=via_gateway,
+        base_url="http://localhost:4000" if via_gateway else None,
+    )
+    create = AsyncMock(return_value=_raw(_response(), headers))
+    if client.refusal_fallback:
+        client._client.beta.messages.with_raw_response.create = create
     else:
-        client._client.messages.create = create
+        client._client.messages.with_raw_response.create = create
     return client, create
 
 
@@ -71,7 +81,7 @@ async def test_without_fallback_uses_plain_messages_endpoint():
 
 async def test_refusal_raises():
     client, create = _client()
-    create.return_value = _response(stop_reason="refusal", content=[])
+    create.return_value = _raw(_response(stop_reason="refusal", content=[]))
     with pytest.raises(LLMError, match="refused"):
         await client.generate(system="sys", messages=[{"role": "user", "content": "hi"}])
 
@@ -84,3 +94,36 @@ async def test_rate_limit_maps_to_llm_rate_limit_error():
     )
     with pytest.raises(LLMRateLimitError):
         await client.generate(system="sys", messages=[{"role": "user", "content": "hi"}])
+
+
+async def test_gateway_mode_skips_anthropic_fallback_and_reads_cost_header():
+    client, create = _client(via_gateway=True, headers={"x-litellm-response-cost": "0.0123"})
+    result = await client.generate(
+        system="sys", messages=[{"role": "user", "content": "hi"}], model="agent-fast"
+    )
+    kwargs = create.call_args.kwargs
+    assert kwargs["model"] == "agent-fast"
+    assert "betas" not in kwargs and "fallbacks" not in kwargs
+    assert result.cost == 0.0123
+
+
+async def test_per_agent_model_override():
+    from unittest.mock import patch
+
+    from src.llm.client import LLMClient
+
+    with patch("src.llm.client.settings") as s:
+        s.llm_model = "agent-default"
+        s.llm_agent_models = {"triage": "agent-fast"}
+        s.llm_max_tokens = 100
+        s.llm_temperature = 0.0
+        s.llm_timeout_seconds = 30
+        s.use_mock_llm = True
+        s.llm_gateway_url = None
+        s.anthropic_api_key = None
+        client = LLMClient()
+
+    assert client.model_for("triage") == "agent-fast"
+    assert client.model_for("billing") == "agent-default"
+    response = await client.generate(system="triage", user_message="refund", agent_name="triage")
+    assert response.model == "agent-fast"
