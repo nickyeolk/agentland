@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Ops primer</title>
+<meta name="claude:search" content="A primer on Agent Ops: how to trace, evaluate, monitor, release and govern LLM agents in production. It opens with an architecture diagram connecting the request path, tools, telemetry and the evaluate-and-improve loop, then covers lifecycle phases, principles, a capability map with open-source tools, anti-patterns and metrics. Reads like a well-set bulletin with teal accents; also known as an AgentOps or LLMOps guide.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Libre+Caslon+Text:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1416);--ink:light-dark(#14161a,#e7ecec);--soft:light-dark(#4a525a,#a9b4b6);--rule:light-dark(#d9dde0,#24302f);--teal:light-dark(#0b5d63,#5cc3c9);--tint:light-dark(#eef5f5,#122023)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2{font-family:"Libre Caslon Text",Georgia,serif;font-weight:400;line-height:1.08;margin:0}
+h1{font-size:clamp(34px,5vw,52px)}
+h2{font-size:clamp(26px,3.2vw,36px);margin-bottom:14px}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:70ch}
+a{color:var(--teal)}
+.lede{font-size:clamp(17px,1.6vw,19px);color:var(--soft);max-width:68ch;margin-top:14px}
+nav.scroll{display:flex;gap:6px;white-space:nowrap;border-block:1px solid var(--rule);padding:8px max(5vw,16px);position:relative;background:var(--bg)}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;z-index:5}}
+nav a{flex:none;text-decoration:none;color:var(--ink);font-size:14px;padding:10px 12px;border-radius:6px}
+nav a:hover,nav a:focus-visible{background:var(--tint);outline:2px solid var(--teal);outline-offset:-2px}
+pre,.scroll{overflow-x:auto}
+figure{margin:22px 0 0}
+figcaption{font-size:14px;color:var(--soft);margin-top:10px;max-width:90ch}
+.diagram{overflow-x:auto;border-top:3px solid var(--ink);padding-top:14px}
+.diagram svg{display:block;width:100%;min-width:760px;height:auto;color:var(--ink)}
+.tl{fill:var(--bg);stroke:currentColor;stroke-width:1.3}
+.tf{fill:var(--tint);stroke:var(--teal);stroke-width:1.3}
+.t1{font:600 13px Inter,sans-serif;fill:currentColor}
+.t2{font:12px Inter,sans-serif;fill:currentColor;opacity:.75}
+.al{font:italic 12px Inter,sans-serif;fill:currentColor;opacity:.8}
+.acc{stroke:var(--teal);fill:none;stroke-width:2}
+.ln{stroke:currentColor;fill:none;stroke-width:1.3}
+.dash{stroke-dasharray:5 4}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:22px 32px}
+.steps{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:0}
+.steps li{display:grid;grid-template-columns:56px minmax(0,1fr) minmax(0,1.2fr);gap:18px;padding:16px 0;border-top:1px solid var(--rule)}
+.steps .n{font:400 34px/1 "Libre Caslon Text",serif;color:var(--teal)}
+.steps .out{font-size:15px;color:var(--soft)}
+@media(max-width:700px){.steps li{grid-template-columns:44px minmax(0,1fr)}.steps .out{grid-column:2}}
+.alt{background:var(--tint)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:10px 12px 10px 0;border-bottom:1px solid var(--rule)}
+th{font-weight:600;border-bottom:2px solid var(--ink)}
+td:first-child{font-weight:600;width:22%}
+.pyr{display:grid;gap:6px;margin-top:16px;justify-items:center}
+.pyr div{padding:12px 16px;text-align:center;border-radius:4px;background:var(--teal);color:var(--bg);font-weight:500;font-size:15px}
+.pyr small{display:block;font-weight:400;opacity:.9;font-size:13.5px}
+.big{font:400 clamp(40px,5vw,60px)/1 "Libre Caslon Text",serif;color:var(--teal)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:24px;margin-top:18px}
+.figs p{font-size:15px;color:var(--soft);margin-top:6px}
+.anti{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:0 32px;margin-top:12px}
+.anti div{padding:14px 0;border-top:1px solid var(--rule)}
+.anti b{display:block}
+.anti span{color:var(--soft);font-size:15px}
+.anti em{font-style:normal;color:var(--teal);font-weight:600}
+.note{font-size:14px;color:var(--soft)}
+footer{border-top:3px solid var(--ink)}
+@media(max-width:600px){table{font-size:13.5px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start;width:auto}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;font-weight:600;color:var(--soft)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band"><div class="wrap">
+<h1>Agent Ops primer</h1>
+<p class="lede">Agent Ops is running agents the way you run any product people depend on: every step traced, quality measured all the time against a golden set and by calibrated judges, every component versioned so a release can be rolled back, humans approving high-stakes actions, and cost capped before the invoice arrives. The diagram below shows how those pieces connect.</p>
+
+<figure>
+<div class="diagram">
+<svg viewBox="0 0 1120 580" role="img" aria-label="Agent Ops architecture: requests flow through an API with guardrails into the agent runtime, which calls models through an LLM gateway and tools through a governed registry, with a human approval queue for high-stakes actions. Every step emits telemetry into traces, metrics, feedback and cost tracking, which feed online judges, judge calibration, the golden set and a CI gate that releases new agent versions back into the runtime.">
+<defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="currentColor"/></marker>
+<marker id="at" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--teal)"/></marker>
+</defs>
+
+<!-- Row 1: request path -->
+<text class="al" x="20" y="22">Request path</text>
+<rect class="tl" x="20" y="40" width="140" height="56" rx="6"/><text class="t1" x="90" y="64" text-anchor="middle">Trigger</text><text class="t2" x="90" y="82" text-anchor="middle">user · API · event</text>
+<rect class="tl" x="195" y="40" width="170" height="56" rx="6"/><text class="t1" x="280" y="64" text-anchor="middle">API + guardrails</text><text class="t2" x="280" y="82" text-anchor="middle">auth · PII · input checks</text>
+<rect class="tl" x="400" y="32" width="230" height="72" rx="6" style="stroke-width:2.2"/><text class="t1" x="515" y="60" text-anchor="middle">Agent runtime</text><text class="t2" x="515" y="78" text-anchor="middle">orchestrator · sub-agents</text><text class="t2" x="515" y="94" text-anchor="middle">state + checkpoints</text>
+<rect class="tl" x="670" y="40" width="180" height="56" rx="6"/><text class="t1" x="760" y="64" text-anchor="middle">LLM gateway</text><text class="t2" x="760" y="82" text-anchor="middle">routing · budgets · fallback</text>
+<rect class="tl" x="885" y="40" width="150" height="56" rx="6"/><text class="t1" x="960" y="64" text-anchor="middle">Models</text><text class="t2" x="960" y="82" text-anchor="middle">hosted · open weights</text>
+<line class="ln" x1="160" y1="68" x2="193" y2="68" marker-end="url(#ah)"/>
+<line class="ln" x1="365" y1="68" x2="398" y2="68" marker-end="url(#ah)"/>
+<line class="ln" x1="630" y1="68" x2="668" y2="68" marker-end="url(#ah)"/>
+<line class="ln" x1="850" y1="68" x2="883" y2="68" marker-end="url(#ah)"/>
+
+<!-- Row 2: tools + approval -->
+<rect class="tf" x="195" y="172" width="170" height="62" rx="6"/><text class="t1" x="280" y="198" text-anchor="middle">Human approval</text><text class="t2" x="280" y="216" text-anchor="middle">high-stakes actions</text>
+<path class="acc" d="M430,104 L430,140 L280,140 L280,170" marker-end="url(#at)"/>
+<text class="al" x="300" y="133">proposes action</text>
+<path class="acc" d="M365,203 L398,203" marker-end="url(#at)"/>
+<text class="al" x="200" y="254">executes only on approval</text>
+
+<rect x="400" y="150" width="635" height="110" rx="8" fill="none" stroke="currentColor" stroke-dasharray="2 3" opacity=".6"/>
+<text class="al" x="412" y="168">Tool registry: least privilege per agent, every call audited</text>
+<line class="ln" x1="600" y1="104" x2="600" y2="148" marker-end="url(#ah)"/><text class="al" x="608" y="132">tool calls</text>
+<g>
+<rect class="tl" x="410" y="180" width="145" height="56" rx="6"/><text class="t1" x="482" y="204" text-anchor="middle">Retriever (RAG)</text><text class="t2" x="482" y="222" text-anchor="middle">hybrid search · rerank</text>
+<rect class="tl" x="565" y="180" width="145" height="56" rx="6"/><text class="t1" x="637" y="204" text-anchor="middle">Business APIs · SQL</text><text class="t2" x="637" y="222" text-anchor="middle">parameterised queries</text>
+<rect class="tl" x="720" y="180" width="145" height="56" rx="6"/><text class="t1" x="792" y="204" text-anchor="middle">Web search</text><text class="t2" x="792" y="222" text-anchor="middle">untrusted content</text>
+<rect class="tl" x="875" y="180" width="150" height="56" rx="6"/><text class="t1" x="950" y="204" text-anchor="middle">Code sandbox</text><text class="t2" x="950" y="222" text-anchor="middle">no network · limits</text>
+</g>
+<rect class="tl" x="410" y="282" width="300" height="44" rx="6"/><text class="t1" x="560" y="300" text-anchor="middle">Knowledge base pipeline</text><text class="t2" x="560" y="317" text-anchor="middle">docs → chunk → embed → vector index</text>
+<line class="ln" x1="482" y1="282" x2="482" y2="238" marker-end="url(#ah)"/>
+
+<!-- Telemetry bus -->
+<line class="ln dash" x1="380" y1="68" x2="380" y2="358"/>
+<line class="ln dash" x1="1060" y1="208" x2="1035" y2="208"/>
+<line class="ln dash" x1="1060" y1="208" x2="1060" y2="358"/>
+<line class="ln dash" x1="20" y1="358" x2="1060" y2="358"/>
+<text class="al" x="20" y="350">Every step emits a span: prompt, tool I/O, retrieved chunks, tokens, cost, latency, version</text>
+<line class="ln dash" x1="140" y1="358" x2="140" y2="384" marker-end="url(#ah)"/>
+<line class="ln dash" x1="405" y1="358" x2="405" y2="384" marker-end="url(#ah)"/>
+<line class="ln dash" x1="655" y1="358" x2="655" y2="384" marker-end="url(#ah)"/>
+<line class="ln dash" x1="905" y1="358" x2="905" y2="384" marker-end="url(#ah)"/>
+
+<!-- Row 3: observe -->
+<rect class="tl" x="20" y="386" width="240" height="56" rx="6"/><text class="t1" x="140" y="410" text-anchor="middle">Trace store</text><text class="t2" x="140" y="428" text-anchor="middle">span trees · search · replay</text>
+<rect class="tl" x="290" y="386" width="230" height="56" rx="6"/><text class="t1" x="405" y="410" text-anchor="middle">Metrics + dashboards</text><text class="t2" x="405" y="428" text-anchor="middle">latency · errors · SLOs</text>
+<rect class="tl" x="540" y="386" width="230" height="56" rx="6"/><text class="t1" x="655" y="410" text-anchor="middle">Feedback</text><text class="t2" x="655" y="428" text-anchor="middle">user ratings · SME labels</text>
+<rect class="tl" x="790" y="386" width="230" height="56" rx="6"/><text class="t1" x="905" y="410" text-anchor="middle">Cost + budgets</text><text class="t2" x="905" y="428" text-anchor="middle">per span · alert · reject</text>
+
+<!-- Row 4: evaluate & improve -->
+<text class="al" x="20" y="488">Evaluate and improve</text>
+<rect class="tf" x="20" y="500" width="240" height="60" rx="6"/><text class="t1" x="140" y="525" text-anchor="middle">Online judges</text><text class="t2" x="140" y="543" text-anchor="middle">on sampled live traces</text>
+<rect class="tf" x="290" y="500" width="230" height="60" rx="6"/><text class="t1" x="405" y="525" text-anchor="middle">Judge calibration</text><text class="t2" x="405" y="543" text-anchor="middle">agree with SMEs? · failure taxonomy</text>
+<rect class="tf" x="540" y="500" width="230" height="60" rx="6"/><text class="t1" x="655" y="525" text-anchor="middle">Golden eval set</text><text class="t2" x="655" y="543" text-anchor="middle">versioned · grows from failures</text>
+<rect class="tf" x="790" y="500" width="230" height="60" rx="6"/><text class="t1" x="905" y="525" text-anchor="middle">Offline eval · CI gate</text><text class="t2" x="905" y="543" text-anchor="middle">quality · cost · latency vs. baseline</text>
+<line class="acc" x1="225" y1="442" x2="225" y2="498" marker-end="url(#at)"/><text class="al" x="233" y="476">sample</text>
+<line class="acc" x1="260" y1="530" x2="288" y2="530" marker-end="url(#at)"/>
+<line class="acc" x1="620" y1="442" x2="470" y2="498" marker-end="url(#at)"/><text class="al" x="560" y="470">labels</text>
+<line class="acc" x1="520" y1="530" x2="538" y2="530" marker-end="url(#at)"/>
+<line class="acc" x1="770" y1="530" x2="788" y2="530" marker-end="url(#at)"/>
+<!-- release loop -->
+<path class="acc" d="M1020,530 L1090,530 L1090,12 L515,12 L515,30" marker-end="url(#at)"/>
+<text class="al" x="1080" y="28" text-anchor="end" style="fill:var(--teal);opacity:1">release: versioned prompts, models, tools, index · canary · rollback</text>
+</svg>
+</div>
+<figcaption>The request path (top) is what users see. Everything else exists to make it observable and improvable: telemetry from every step lands in traces, metrics, feedback and cost; judges and expert labels turn traces into a growing golden set; and only versions that pass the CI gate are released back into the runtime.</figcaption>
+</figure>
+</div></header>
+
+<nav class="scroll" aria-label="Sections">
+<a href="#why">Why agents differ</a><a href="#lifecycle">Lifecycle</a><a href="#principles">Principles</a><a href="#capabilities">Capability map</a><a href="#testing">Testing pyramid</a><a href="#anti">Anti-patterns</a><a href="#metrics">Metrics</a><a href="#considerations">Considerations</a><a href="#sources">Sources</a>
+</nav>
+
+<section class="band" id="why"><div class="wrap">
+<h2>Agents break the assumptions of ordinary software ops</h2>
+<p>MLOps managed models with clear metrics; LLMOps added prompts and natural-language outputs; Agent Ops adds autonomy: the model chooses tools, loops and takes actions. Five things change.</p>
+<div class="cols" style="margin-top:18px">
+<div><h3>Non-deterministic</h3><p>The same input can produce different trajectories. Run each test case several times and measure consistency, not just a single pass.</p></div>
+<div><h3>Unstructured in and out</h3><p>Quality depends on context and intent, so "correct" needs rubrics and judges, not only assertions.</p></div>
+<div><h3>Costs multiply</h3><p>One user request can become four to six LLM calls once sub-agents, retries and guardrail checks are counted. Spend has to be attributed per span.</p></div>
+<div><h3>Evaluation costs money</h3><p>LLM judges consume tokens, so test suites need sampling, tiering and caching like any other budgeted workload.</p></div>
+<div><h3>Actions have consequences</h3><p>Agents refund, email and write. Tool permissions, approvals and audit trails become core design, not afterthoughts.</p></div>
+</div>
+</div></section>
+
+<section class="band alt" id="lifecycle"><div class="wrap">
+<h2>Seven phases, from idea to a governed portfolio</h2>
+<p>Projects loop between phases as understanding deepens. The right-hand column is what each phase should leave behind.</p>
+<ol class="steps">
+<li><span class="n">1</span><div><h3>Conception and team</h3>One narrow, measurable use case; leadership, engineers and subject-matter experts (SMEs) in the room from day one.</div><div class="out">Success criteria, stakeholder map, decision owners</div></li>
+<li><span class="n">2</span><div><h3>Data and indexing</h3>Pipelines built for AI consumption: chunking, embeddings, vector indexes, extraction.</div><div class="out">Versioned knowledge base, freshness checks</div></li>
+<li><span class="n">3</span><div><h3>Architecture design</h3>The simplest pattern that works; deterministic chains before multi-agent supervisors. Guardrails and evaluation criteria planned with SMEs.</div><div class="out">Tool list per agent, access map, eval plan</div></li>
+<li><span class="n">4</span><div><h3>Build with evaluation</h3>Evaluation signals decide what gets built next. Start with about 100 traces, categorise failures, then automate checks for each category.</div><div class="out">Golden set, judges, CI gate, tracing on by default</div></li>
+<li><span class="n">5</span><div><h3>Feedback and monitoring</h3>Beta then production with tracing; user ratings and SME reviews tied to traces; production traces scored continuously.</div><div class="out">Dashboards per audience, feedback API, alerts</div></li>
+<li><span class="n">6</span><div><h3>Iterate and optimise</h3>Hypothesis, targeted change, validation, release. Prompt, tool, retrieval and cost changes all measured on the same set.</div><div class="out">Experiment log, release notes, cost trend</div></li>
+<li><span class="n">7</span><div><h3>Scale and govern</h3>An AI governance board spanning engineering, security, legal and the business: central standards, federated execution, human review for high-risk decisions.</div><div class="out">Agent inventory with owners, audit exports, policy</div></li>
+</ol>
+</div></section>
+
+<section class="band" id="principles"><div class="wrap">
+<h2>DevOps still applies, adapted to probabilistic systems</h2>
+<div class="cols" style="margin-top:12px">
+<div><h3>Flow</h3><p>Ship small changes fast without trading away reliability. Replace "one tester asks five questions in a chat window" with error analysis on real traces, scorers that run offline and online, and trend dashboards.</p></div>
+<div><h3>Feedback</h3><p>Combine end users, SMEs, LLM judges and rule-based checks. Check each source for consistency, representativeness (ratings skew to extremes), alignment with experts, and actionability (what to fix, not just "bad").</p></div>
+<div><h3>Continuous learning</h3><p>Turn hard-won lessons into reusable assets: standard project templates, reference architectures and industry design patterns, so the tenth agent is cheaper and safer than the first.</p></div>
+</div>
+</div></section>
+
+<section class="band alt" id="capabilities"><div class="wrap">
+<h2>What a mature setup can do, and the open-source tool for each</h2>
+<p>Each row is a capability an Agent Ops team should be able to demonstrate on demand.</p>
+<div class="scroll" style="margin-top:14px">
+<table class="stack">
+<thead><tr><th>Capability</th><th>What good looks like</th><th>Open-source option</th></tr></thead>
+<tbody id="caps"></tbody>
+</table>
+</div>
+<p class="note" style="margin-top:12px">Licences to know: Arize Phoenix uses the Elastic License 2.0 (free to self-host, not OSI open source); Langfuse is MIT outside its <code>/ee</code> folders; LLM Guard's repository was archived in July 2026, so don't start on it. Check which MLflow GenAI evaluation features are in the open-source release you install.</p>
+</div></section>
+
+<section class="band" id="testing"><div class="wrap">
+<h2>Start with human judgement, then scale it</h2>
+<p>Quality criteria are rarely known up front. Experts discover them by reviewing real outputs; judges and code then apply them at scale, and are re-checked against the experts as feedback arrives.</p>
+<div class="pyr">
+<div style="width:min(100%,380px)">SME review<small>discover what "good" means; label traces</small></div>
+<div style="width:min(100%,600px)">LLM judges, calibrated to SME labels<small>relevance, faithfulness, policy rubrics; offline and on live samples</small></div>
+<div style="width:min(100%,820px)">Programmatic checks<small>routing, tool choice and arguments, schemas, latency and cost limits; every PR</small></div>
+</div>
+<p class="note" style="margin-top:14px;text-align:center;max-width:none">A judge that agrees with itself but not with your experts gives false confidence: track agreement and re-tune when it drops.</p>
+</div></section>
+
+<section class="band alt" id="anti"><div class="wrap">
+<h2>Ten mistakes that look reasonable until production</h2>
+<div class="anti" id="antis"></div>
+</div></section>
+
+<section class="band" id="metrics"><div class="wrap">
+<h2>Four families of metrics, three audiences</h2>
+<div class="figs" id="fams"></div>
+<div class="cols" style="margin-top:28px">
+<div><h3>Executive view</h3><p>ROI narrative, risk trend, budget against actual spend.</p></div>
+<div><h3>Product and engineering view</h3><p>Experiment throughput, regression alerts, guardrail trips.</p></div>
+<div><h3>Operations view</h3><p>SLO compliance, incident heatmap, model-provider health.</p></div>
+</div>
+<p class="note" style="margin-top:8px">Beware one influential stakeholder's opinion steering the roadmap: agree metric definitions cross-functionally at the start.</p>
+</div></section>
+
+<section class="band alt" id="considerations"><div class="wrap">
+<h2>Decisions to make deliberately</h2>
+<div class="cols" style="margin-top:12px">
+<div><h3>Two levels of access</h3><p>Each agent gets least privilege over its tools; the end user's identity flows through to data, by identity passthrough or by injecting the authenticated customer ID as a filter the model cannot change. Enforce it in the governance layer, not the prompt.</p></div>
+<div><h3>Untrusted content</h3><p>Web pages and documents are data, not instructions. Treat prompt injection through retrieved content as a standing red-team case, and keep the code sandbox off the network.</p></div>
+<div><h3>Reproducible evals</h3><p>Record and replay web and market-data responses for golden-set runs so model comparisons are fair; run a separate live eval occasionally to catch freshness problems.</p></div>
+<div><h3>Judge independence</h3><p>Use a different model to judge than the one under test, and benchmark the judge itself against SME labels.</p></div>
+<div><h3>Deployment pattern</h3><p>Start with dev, staging and prod in one account for one agent; move to multi-agent and multi-account setups only when compliance or scale demands it.</p></div>
+<div><h3>Version everything together</h3><p>Behaviour emerges from prompts, models, tools, routing and the index snapshot. Stamp one version manifest on every trace so any answer can be traced to exactly what produced it, and rolled back.</p></div>
+</div>
+</div></section>
+
+<footer class="band" id="sources"><div class="wrap">
+<h2>Sources</h2>
+<p>Lifecycle, principles, anti-patterns, metrics and access-control guidance follow <a href="https://www.databricks.com/sites/default/files/2026-08/2026-07-eb-the-big-book-of-agent-ops-final.pdf">The Big Book of AgentOps</a> (Databricks, July 2026), mapped here from Databricks products to open-source equivalents. The book in turn draws on Shreya Shankar and Hamel Husain's work on aligning automated evaluations with human judgement. Open-source mapping and licence notes come from a review of each project's documentation in December 2026.</p>
+<p class="note">Tools: <a href="https://mlflow.org">MLflow</a> · <a href="https://langfuse.com">Langfuse</a> · <a href="https://github.com/BerriAI/litellm">LiteLLM</a> · <a href="https://opentelemetry.io">OpenTelemetry</a> · <a href="https://github.com/confident-ai/deepeval">DeepEval</a> · <a href="https://github.com/explodinggradients/ragas">Ragas</a> · <a href="https://github.com/promptfoo/promptfoo">promptfoo</a> · <a href="https://github.com/NVIDIA/garak">garak</a> · <a href="https://github.com/microsoft/presidio">Presidio</a> · <a href="https://github.com/langchain-ai/langgraph">LangGraph</a> · <a href="https://github.com/searxng/searxng">SearXNG</a> · <a href="https://locust.io">Locust</a> · <a href="https://grafana.com/oss/">Grafana</a> · <a href="https://github.com/pgvector/pgvector">pgvector</a> · <a href="https://dspy.ai">DSPy</a></p>
+</div></footer>
+
+<script>
+{
+const caps=[
+["Trace every run","One span tree from trigger to answer: prompts, model params, tool arguments and results, retrieved chunks, code output, tokens, cost, version.","OpenTelemetry + MLflow tracing or Langfuse"],
+["Golden eval set","Versioned cases with inputs, expected facts, rubrics and tags; grows from production failures.","Git + MLflow datasets / Langfuse datasets"],
+["Offline eval in CI","Every pull request runs the set and blocks on regression in quality, cost or latency.","GitHub Actions + DeepEval, Ragas, promptfoo"],
+["RAG quality","Context precision and recall, faithfulness, answer relevance, scored per case.","Ragas, DeepEval"],
+["Trajectory evaluation","Right tools, right arguments, no redundant steps or loops.","DeepEval tool correctness, custom scorers"],
+["Judge calibration","Judge-versus-expert agreement tracked; judges re-tuned when it drops.","MLflow judges, Langfuse annotation queues, Label Studio, Argilla"],
+["Online monitoring","Same judges on sampled live traces; latency, error, cost and drift dashboards with SLOs and alerts.","Prometheus + Grafana, MLflow / Langfuse"],
+["Feedback loop","Thumbs and SME labels tied to the exact trace; failed traces become test cases in one step.","Feedback API + trace store"],
+["Model and prompt experiments","Swap a model or prompt by config; compare quality, cost and latency with confidence intervals.","LiteLLM, MLflow prompt registry, DSPy, Ollama / vLLM for local models"],
+["Cost control","Spend attributed per span; budgets that alert at a threshold and reject over a hard cap; step and token limits per request.","LiteLLM proxy budgets"],
+["Release and rollback","Version manifest per release; dev, staging, prod; canary or shadow traffic before promotion; one-step rollback.","Docker Compose / Helm, Argo Rollouts, GitHub Actions"],
+["Guardrails and access","PII redaction, input and output checks, least-privilege tools, audit log of every tool call.","Presidio, NeMo Guardrails, Postgres row-level security, OPA"],
+["Human in the loop","High-stakes actions pause for approval; approver and decision recorded in the trace.","LangGraph interrupts + Postgres checkpointer"],
+["Red teaming","Prompt injection via pages and documents, data exfiltration, jailbreaks; attack success rate tracked.","promptfoo red-team, garak, PyRIT"],
+["Load and resilience","Throughput and latency under concurrency, with a mocked model and a real one; injected tool and model failures degrade gracefully.","Locust, k6"]
+];
+document.getElementById('caps').innerHTML=caps.map(c=>`<tr><td>${c[0]}</td><td>${c[1]}</td><td>${c[2]}</td></tr>`).join('');
+
+const antis=[
+["Starting too broad","\"Answer every employee question\"","One well-scoped use case with clear success criteria"],
+["Overcomplex architecture","Supervisors and multi-agent loops where a chain would do","Prefer sequential chains; add agents when measurements justify them"],
+["ReAct loops for single-tool tasks","Latency and cost with no benefit","Call the function directly when the next step is never in doubt"],
+["Overcomplicated tools","Text-to-SQL where a parameterised query suffices","Reserve LLM-driven tools for genuinely complex mappings"],
+["Ungoverned tools","Broad credentials, failures cascade","A central, governed tool registry"],
+["No rollback or versioning","Can't debug or recover from production failures","Version every component together"],
+["No systematic evaluation","Manual spot checks miss failures that appear at scale","Programmatic evaluation suites"],
+["No human in the loop","Consequential actions on misread edge cases","Mandatory approval for high-stakes actions"],
+["No cost controls","Runaway spend from loops, retries and retrieval","Per-request budgets, rate limits, proactive alerts"],
+["Unoptimised retrieval","Shipping the first RAG setup unmeasured","Evaluation-driven retrieval tuning"]
+];
+document.getElementById('antis').innerHTML=antis.map(a=>`<div><b>${a[0]}</b><span>${a[1]}. </span><em>Instead:</em> <span>${a[2]}.</span></div>`).join('');
+
+const fams=[
+["Quality","Task success rate, SME agreement rate, harmful-output rate, judge-score trends, hallucination rate"],
+["Operations","p95 latency, error rate, incident time to resolve, failure rate of prompt and tool changes"],
+["Cost","Cost per interaction, input/output token mix, cache hit rate, model mix"],
+["Adoption","Active users, retention, time saved, CSAT or NPS, revenue or cost avoided"]
+];
+document.getElementById('fams').innerHTML=fams.map(f=>`<div><div class="big">${f[0]}</div><p>${f[1]}</p></div>`).join('');
+}
+</script>
+</body>
+</html>

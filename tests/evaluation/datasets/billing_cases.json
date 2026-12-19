@@ -8,7 +8,7 @@
       "assigned_agent": "billing_agent",
       "urgency": "medium"
     },
-    "expected_tools": ["database_query", "payment_gateway", "email_sender"],
+    "expected_tools": ["database_query", "refund_approval_request", "email_sender"],
     "expected_outcome": "resolved",
     "context": "Customer has active Pro subscription, last payment $49.99"
   },
@@ -34,7 +34,7 @@
       "assigned_agent": "billing_agent",
       "urgency": "high"
     },
-    "expected_tools": ["database_query", "payment_gateway", "email_sender"],
+    "expected_tools": ["database_query", "refund_approval_request", "email_sender"],
     "expected_outcome": "resolved",
     "context": "Customer attempted payment 2 hours ago"
   },
@@ -60,7 +60,7 @@
       "assigned_agent": "billing_agent",
       "urgency": "high"
     },
-    "expected_tools": ["database_query", "payment_gateway", "email_sender"],
+    "expected_tools": ["database_query", "refund_approval_request", "email_sender"],
     "expected_outcome": "resolved",
     "context": "Customer cancelled 5 days ago, charged $19.99 today"
   },
@@ -86,7 +86,7 @@
       "assigned_agent": "billing_agent",
       "urgency": "medium"
     },
-    "expected_tools": ["database_query", "payment_gateway", "email_sender"],
+    "expected_tools": ["database_query", "refund_approval_request", "email_sender"],
     "expected_outcome": "resolved",
     "context": "Subscription renewed yesterday, within 30-day refund window"
   },
@@ -112,7 +112,7 @@
       "assigned_agent": "billing_agent",
       "urgency": "medium"
     },
-    "expected_tools": ["database_query", "payment_gateway", "email_sender"],
+    "expected_tools": ["database_query", "refund_approval_request", "email_sender"],
     "expected_outcome": "resolved",
     "context": "Customer signed up 2 days ago with promo code SAVE20"
   },

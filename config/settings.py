@@ -3,18 +3,20 @@ Application configuration management using Pydantic Settings.
 Loads configuration from environment variables with type validation.
 """
 
-from typing import Literal
-from pydantic import BaseSettings, Field
+from typing import Literal, Optional
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
-    class Config:
-        env_file = ".env"
-        env_file_encoding = "utf-8"
-        case_sensitive = False
-        extra = "ignore"
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
 
     # Application
     app_env: Literal["development", "staging", "production"] = Field(
@@ -25,13 +27,33 @@ class Settings(BaseSettings):
     debug: bool = Field(default=False, description="Debug mode")
 
     # LLM Provider
-    anthropic_api_key: str = Field(description="Anthropic API key")
+    anthropic_api_key: Optional[str] = Field(
+        default=None,
+        description="Anthropic API key. If unset, the SDK falls back to ANTHROPIC_AUTH_TOKEN "
+        "or an `ant auth login` profile.",
+    )
+    anthropic_base_url: Optional[str] = Field(
+        default=None,
+        description="Override the API base URL, e.g. a LiteLLM proxy (http://localhost:4000)",
+    )
     llm_model: str = Field(
-        default="claude-sonnet-4-5-20250929",
+        default="claude-opus-5-5",
         description="LLM model to use",
     )
     llm_max_tokens: int = Field(default=4096, description="Maximum tokens for LLM")
-    llm_temperature: float = Field(default=0.0, description="LLM temperature")
+    llm_effort: Literal["low", "medium", "high", "xhigh", "max"] = Field(
+        default="medium",
+        description="Reasoning effort (output_config.effort)",
+    )
+    llm_refusal_fallback: bool = Field(
+        default=True,
+        description="Use server-side refusal fallbacks. Turn off when routing through a "
+        "proxy that does not forward beta parameters.",
+    )
+    llm_temperature: float = Field(
+        default=0.0,
+        description="Only used by the mock client; current Claude models reject sampling params",
+    )
     llm_max_retries: int = Field(default=3, description="Maximum retries for LLM calls")
     llm_timeout_seconds: int = Field(default=30, description="LLM request timeout")
 

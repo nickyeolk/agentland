@@ -10,7 +10,7 @@ from config.settings import settings
 from config.logging_config import configure_logging
 from config.observability import configure_observability
 
-from src.api.routes import health, metrics, tickets
+from src.api.routes import approvals, health, metrics, tickets
 from src.api.middleware.correlation_id import CorrelationIdMiddleware
 from src.api.middleware.error_handler import error_handler_middleware
 
@@ -54,6 +54,7 @@ if settings.otel_enabled:
 app.include_router(health.router)
 app.include_router(metrics.router)
 app.include_router(tickets.router)
+app.include_router(approvals.router)
 
 
 @app.on_event("startup")

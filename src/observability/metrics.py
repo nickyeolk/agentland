@@ -92,6 +92,20 @@ ticket_resolution_time = Histogram(
     registry=registry,
 )
 
+approval_decisions_total = Counter(
+    "approval_decisions_total",
+    "Human decisions on agent-proposed high-stakes actions",
+    ["action", "decision", "outcome"],
+    registry=registry,
+)
+
+approval_requests_total = Counter(
+    "approval_requests_total",
+    "High-stakes actions agents proposed for human approval",
+    ["action", "agent"],
+    registry=registry,
+)
+
 escalation_rate = Gauge(
     "escalation_rate",
     "Rate of ticket escalations",
@@ -128,9 +142,9 @@ def record_llm_usage(model: str, prompt_tokens: int, completion_tokens: int, age
     llm_tokens_used.labels(model=model, type="prompt").inc(prompt_tokens)
     llm_tokens_used.labels(model=model, type="completion").inc(completion_tokens)
 
-    # Rough cost estimation (adjust based on actual pricing)
-    # Claude Sonnet 4.5: ~$3/MTok input, ~$15/MTok output
-    cost = (prompt_tokens / 1_000_000 * 3.0) + (completion_tokens / 1_000_000 * 15.0)
+    from src.llm.token_counter import calculate_cost
+
+    cost = calculate_cost(prompt_tokens, completion_tokens, model)
 
     if agent:
         llm_api_cost.labels(agent=agent).inc(cost)
@@ -140,3 +154,13 @@ def record_ticket_processed(category: str, urgency: str, duration: float) -> Non
     """Record a processed ticket."""
     tickets_processed_total.labels(category=category, urgency=urgency).inc()
     ticket_resolution_time.labels(category=category).observe(duration)
+
+
+def record_approval_request(action: str, agent: str) -> None:
+    """Record that an agent asked a human to approve an action."""
+    approval_requests_total.labels(action=action, agent=agent).inc()
+
+
+def record_approval_decision(action: str, decision: str, outcome: str) -> None:
+    """Record a human approval decision and what happened after it."""
+    approval_decisions_total.labels(action=action, decision=decision, outcome=outcome).inc()

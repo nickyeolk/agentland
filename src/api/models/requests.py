@@ -22,7 +22,7 @@ class TicketRequest(BaseModel):
     )
 
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "customer_id": "C12345",
                 "subject": "Issue with recent charge",

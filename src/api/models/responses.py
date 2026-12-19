@@ -48,7 +48,7 @@ class TicketResponse(BaseModel):
     metadata: TicketMetadata
 
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "ticket_id": "T-2025-001",
                 "correlation_id": "CID-abc123",
@@ -90,7 +90,7 @@ class HealthResponse(BaseModel):
     timestamp: datetime = Field(..., description="Current timestamp")
 
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "status": "healthy",
                 "version": "0.1.0",
@@ -109,7 +109,7 @@ class ErrorResponse(BaseModel):
     timestamp: datetime = Field(..., description="Error timestamp")
 
     class Config:
-        schema_extra = {
+        json_schema_extra = {
             "example": {
                 "error": "ValidationError",
                 "message": "Ticket subject is required",

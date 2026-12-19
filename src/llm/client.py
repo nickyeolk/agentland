@@ -1,13 +1,17 @@
 """
 LLM client wrapper with observability and retry logic.
 
-Note: This is a mock implementation since the Anthropic SDK requires
-compilation in Termux. For production, replace with real Anthropic client.
+Two backends:
+- AnthropicClient: the real Claude API via the official SDK. Point
+  ANTHROPIC_BASE_URL at a LiteLLM proxy to route through a gateway.
+- MockAnthropicClient: keyword-based canned responses for offline tests
+  (USE_MOCK_LLM=true).
 """
 
 import asyncio
 from typing import Dict, Any, Optional, List
-from datetime import datetime
+
+import anthropic
 
 from config.settings import settings
 from src.llm.retry import retry_on_llm_error
@@ -15,7 +19,7 @@ from src.llm.token_counter import estimate_tokens, TokenUsageTracker
 from src.observability.logger import get_logger
 from src.observability.tracer import trace_span, add_span_attributes
 from src.observability.metrics import record_llm_usage
-from src.utils.errors import LLMError
+from src.utils.errors import LLMError, LLMRateLimitError, LLMTimeoutError
 
 logger = get_logger(__name__)
 
@@ -50,6 +54,99 @@ class LLMResponse:
             "model": self.model,
             "stop_reason": self.stop_reason,
         }
+
+
+REFUSAL_FALLBACK_BETA = "server-side-fallback-2026-07-01"
+
+
+class AnthropicClient:
+    """
+    Real Claude API client (async), same interface as MockAnthropicClient.
+
+    Credentials resolve in the SDK's usual order when api_key is None:
+    ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, then an `ant auth login` profile.
+    """
+
+    def __init__(
+        self,
+        api_key: Optional[str],
+        model: str,
+        base_url: Optional[str] = None,
+        timeout: float = 60.0,
+        max_retries: int = 2,
+        effort: str = "medium",
+        refusal_fallback: bool = True,
+    ):
+        self.model = model
+        self.effort = effort
+        self.refusal_fallback = refusal_fallback
+        client_kwargs: Dict[str, Any] = {"timeout": timeout, "max_retries": max_retries}
+        if api_key:
+            client_kwargs["api_key"] = api_key
+        if base_url:
+            client_kwargs["base_url"] = base_url
+        self._client = anthropic.AsyncAnthropic(**client_kwargs)
+
+    async def generate(
+        self,
+        system: str,
+        messages: List[Dict[str, str]],
+        max_tokens: int = 4096,
+        temperature: float = 0.0,  # ignored: current models reject sampling params
+    ) -> LLMResponse:
+        params: Dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": max_tokens,
+            "system": system,
+            "messages": messages,
+            "output_config": {"effort": self.effort},
+        }
+        try:
+            if self.refusal_fallback:
+                response = await self._client.beta.messages.create(
+                    betas=[REFUSAL_FALLBACK_BETA],
+                    fallbacks="default",
+                    **params,
+                )
+            else:
+                response = await self._client.messages.create(**params)
+        except anthropic.RateLimitError as e:
+            raise LLMRateLimitError(f"Rate limited: {e.message}") from e
+        except anthropic.APITimeoutError as e:
+            raise LLMTimeoutError("LLM request timed out") from e
+        except anthropic.APIStatusError as e:
+            raise LLMError(f"API error {e.status_code}: {e.message}") from e
+        except anthropic.APIConnectionError as e:
+            raise LLMError(f"Connection error: {e}") from e
+
+        if response.stop_reason == "refusal":
+            category = getattr(response.stop_details, "category", None) if response.stop_details else None
+            raise LLMError(f"Model refused the request (category={category})")
+
+        text = "".join(block.text for block in response.content if block.type == "text")
+        usage = response.usage
+        prompt_tokens = (
+            usage.input_tokens
+            + (usage.cache_creation_input_tokens or 0)
+            + (usage.cache_read_input_tokens or 0)
+        )
+
+        logger.info(
+            "anthropic_llm_generated",
+            request_id=getattr(response, "_request_id", None),
+            served_by=response.model,
+            stop_reason=response.stop_reason,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=usage.output_tokens,
+        )
+
+        return LLMResponse(
+            content=text,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=usage.output_tokens,
+            model=response.model,
+            stop_reason=response.stop_reason,
+        )
 
 
 class MockAnthropicClient:
@@ -151,8 +248,10 @@ class MockAnthropicClient:
         from datetime import datetime, timedelta
 
         # Parse payment history from context
-        payment_pattern = r'- (\d{4}-\d{2}-\d{2}): \$(\d+\.\d{2}) \((\w+)\) - ([^\n]+)'
-        payments = re.findall(payment_pattern, user_message)
+        payment_pattern = r'- (\d{4}-\d{2}-\d{2}): \$(\d+\.\d{2}) \((\w+)\) - ([^\n\[]+?)(?: \[payment_id: ([^\]]+)\])?\n?$'
+        matches = re.findall(payment_pattern, user_message, re.MULTILINE)
+        payments = [(d, a, st, desc) for d, a, st, desc, _ in matches]
+        payment_ids = [pid for *_, pid in matches]
 
         if payments:
             response_parts = ["I've reviewed your payment history and found the following charges:\n"]
@@ -179,7 +278,9 @@ class MockAnthropicClient:
 
             if is_duplicate:
                 response_parts.append(f"\n**ISSUE DETECTED**: I found duplicate charges of ${amounts[0]:.2f} on {dates_str[0]} and {dates_str[1]}, which are only {days_apart} days apart. This appears to be an error.")
-                response_parts.append(f"\n**ACTION: PROCESS_REFUND** - I'm processing a refund of ${amounts[0]:.2f} for the duplicate charge. You should see the refund in 3-5 business days.")
+                response_parts.append(f"\nI've submitted a refund of ${amounts[0]:.2f} for the duplicate charge for review. Once approved, you should see it in 3-5 business days.")
+                if payment_ids and payment_ids[0]:
+                    response_parts.append(f"\nACTION: REQUEST_REFUND | PAYMENT_ID: {payment_ids[0]} | AMOUNT: {amounts[0]:.2f} | REASON: Duplicate charge {days_apart} days apart")
             elif len(amounts) >= 2 and amounts[0] == amounts[1]:
                 # Same amount but dates far apart (normal monthly billing)
                 response_parts.append(f"\nI notice you have two charges of ${amounts[0]:.2f}. Looking at the dates ({dates_str[0]} and {dates_str[1]}), these appear to be your regular monthly subscription charges for consecutive months, which is **normal billing behavior**.")
@@ -267,26 +368,28 @@ class LLMClient:
         self.usage_tracker = TokenUsageTracker()
 
         # Initialize client (mock or real)
+        self.mode = "mock" if settings.use_mock_llm else "anthropic"
         if settings.use_mock_llm:
             self.client = MockAnthropicClient(
                 api_key=settings.anthropic_api_key,
                 model=self.model,
             )
-            logger.info("llm_client_initialized", mode="mock", model=self.model)
         else:
-            # In production with real Anthropic SDK:
-            # from anthropic import Anthropic
-            # self.client = Anthropic(api_key=settings.anthropic_api_key)
-            # For now, use mock
-            self.client = MockAnthropicClient(
+            self.client = AnthropicClient(
                 api_key=settings.anthropic_api_key,
                 model=self.model,
+                base_url=settings.anthropic_base_url,
+                timeout=self.timeout,
+                max_retries=settings.llm_max_retries,
+                effort=settings.llm_effort,
+                refusal_fallback=settings.llm_refusal_fallback,
             )
-            logger.warning(
-                "llm_client_using_mock",
-                reason="Anthropic SDK not available",
-                model=self.model,
-            )
+        logger.info(
+            "llm_client_initialized",
+            mode=self.mode,
+            model=self.model,
+            base_url=settings.anthropic_base_url,
+        )
 
     @retry_on_llm_error
     async def generate(
@@ -377,6 +480,8 @@ class LLMClient:
                     error=str(e),
                     error_type=type(e).__name__,
                 )
+                if isinstance(e, LLMError):
+                    raise
                 raise LLMError(f"LLM generation failed: {str(e)}") from e
 
     def get_usage_summary(self) -> Dict[str, float]:

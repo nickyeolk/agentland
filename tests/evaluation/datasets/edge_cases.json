@@ -22,7 +22,7 @@
       "assigned_agent": "billing_agent",
       "urgency": "high"
     },
-    "expected_tools": ["database_query", "payment_gateway", "email_sender"],
+    "expected_tools": ["database_query", "refund_approval_request", "email_sender"],
     "expected_outcome": "resolved",
     "context": "Multi-issue ticket: billing + technical problem"
   },

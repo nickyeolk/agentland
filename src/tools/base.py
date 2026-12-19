@@ -76,7 +76,7 @@ class BaseTool(ABC):
             self.logger.info(
                 "tool_executing",
                 tool=self.name,
-                input=str(input_data.dict())[:200],  # Truncate for logging
+                input=str(input_data.model_dump())[:200],  # Truncate for logging
             )
 
             result = await self._execute(input_data)

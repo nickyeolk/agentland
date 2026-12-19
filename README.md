@@ -210,8 +210,28 @@ Code Coverage: 83%
 ### Run Evaluation
 
 ```bash
+# Free, offline: routing and tool-usage evals against the mock LLM
+make test-evaluation
+
+# Paid: LLM-as-judge (answer relevancy, faithfulness, refund honesty) with DeepEval
+# against the real model. Needs ANTHROPIC_API_KEY.
 make evaluate
 ```
+
+### Refund approvals (human in the loop)
+
+The billing agent never refunds on its own. It files a request that a person approves or rejects:
+
+```bash
+curl localhost:8000/approvals                         # pending requests
+curl -X POST localhost:8000/approvals/APR-1234abcd/approve \
+  -H "Content-Type: application/json" -d '{"approver": "alice"}'
+curl -X POST localhost:8000/approvals/APR-1234abcd/reject \
+  -H "Content-Type: application/json" -d '{"approver": "alice", "note": "not a duplicate"}'
+```
+
+Only an approval calls the payment gateway. Decisions are logged, traced and counted
+(`approval_requests_total`, `approval_decisions_total`). The store is in-memory for now.
 
 ### Code Quality
 
@@ -306,7 +326,10 @@ Results include detailed routing accuracy, tool usage analysis, and performance 
 
 Key environment variables:
 
-- `ANTHROPIC_API_KEY`: Your Anthropic API key (required)
+- `ANTHROPIC_API_KEY`: Your Anthropic API key (or leave unset and run `ant auth login`)
+- `LLM_MODEL` / `LLM_EFFORT`: Model (default `claude-opus-5-5`) and reasoning effort
+- `ANTHROPIC_BASE_URL`: Point at a LiteLLM proxy to route through a gateway
+- `USE_MOCK_LLM`: Canned offline responses instead of the real model (tests force this on)
 - `APP_ENV`: Environment (development/staging/production)
 - `LOG_LEVEL`: Logging level (INFO/DEBUG/WARNING/ERROR)
 - `USE_MOCK_TOOLS`: Use mock tools for testing (true/false)

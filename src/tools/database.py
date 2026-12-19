@@ -34,6 +34,14 @@ MOCK_CUSTOMERS = {
         "account_status": "active",
         "joined_date": "2022-06-10",
     },
+    "C24680": {
+        "customer_id": "C24680",
+        "name": "Sam Lee",
+        "email": "sam.lee@example.com",
+        "tier": "pro",
+        "account_status": "active",
+        "joined_date": "2024-03-02",
+    },
 }
 
 MOCK_TICKETS = {
@@ -88,6 +96,23 @@ MOCK_PAYMENTS = {
             "amount": 199.99,
             "status": "completed",
             "description": "Enterprise subscription - November",
+        },
+    ],
+    # A genuine duplicate charge: exercises the refund-approval path
+    "C24680": [
+        {
+            "payment_id": "PAY-005",
+            "date": "2024-12-01",
+            "amount": 49.99,
+            "status": "completed",
+            "description": "Pro subscription - December (repeat charge)",
+        },
+        {
+            "payment_id": "PAY-004",
+            "date": "2024-12-01",
+            "amount": 49.99,
+            "status": "completed",
+            "description": "Pro subscription - December",
         },
     ],
 }

@@ -11,7 +11,7 @@ help:
 	@echo "  make test-unit         Run unit tests only"
 	@echo "  make test-integration  Run integration tests only"
 	@echo "  make test-evaluation   Run evaluation tests only"
-	@echo "  make evaluate          Run full evaluation suite with reports"
+	@echo "  make evaluate          Run paid LLM-judge evals (DeepEval, real model)"
 	@echo "  make lint              Run linter (ruff)"
 	@echo "  make format            Format code (black + ruff)"
 	@echo "  make clean             Clean temporary files"
@@ -38,9 +38,8 @@ test-evaluation:
 	pytest tests/evaluation/ -v -m evaluation
 
 evaluate:
-	@echo "Running evaluation suite with DeepEval..."
-	deepeval test run tests/evaluation/
-	@echo "Evaluation complete! Check reports in ./deepeval_results/"
+	@echo "Running LLM-judge evals with DeepEval (real model calls; costs money)..."
+	RUN_LLM_EVALS=1 USE_MOCK_LLM=false deepeval test run tests/evaluation/test_deepeval_quality.py
 
 lint:
 	ruff check src/ config/ tests/

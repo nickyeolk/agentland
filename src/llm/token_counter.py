@@ -25,7 +25,7 @@ def estimate_tokens(text: str) -> int:
 def calculate_cost(
     prompt_tokens: int,
     completion_tokens: int,
-    model: str = "claude-sonnet-4-5-20250929",
+    model: str = "claude-opus-5-5",
 ) -> float:
     """
     Calculate estimated API cost in dollars.
@@ -42,14 +42,17 @@ def calculate_cost(
         Estimated cost in dollars
     """
     # Pricing per million tokens
+    # USD per million tokens (Anthropic first-party list prices, Nov 2026)
     pricing = {
+        "claude-fable-5-2": {"input": 8.0, "output": 40.0},
+        "claude-opus-5-5": {"input": 4.0, "output": 20.0},
+        "claude-sonnet-5-5": {"input": 2.0, "output": 10.0},
+        "claude-haiku-5-5": {"input": 0.10, "output": 0.50},
         "claude-sonnet-4-5-20250929": {"input": 3.0, "output": 15.0},
-        "claude-sonnet-3-5": {"input": 3.0, "output": 15.0},
-        "claude-opus-4": {"input": 15.0, "output": 75.0},
     }
 
     # Get pricing for model or use default
-    model_pricing = pricing.get(model, pricing["claude-sonnet-4-5-20250929"])
+    model_pricing = pricing.get(model, pricing["claude-opus-5-5"])
 
     # Calculate cost
     input_cost = (prompt_tokens / 1_000_000) * model_pricing["input"]
@@ -71,7 +74,7 @@ class TokenUsageTracker:
         self,
         prompt_tokens: int,
         completion_tokens: int,
-        model: str = "claude-sonnet-4-5-20250929",
+        model: str = "claude-opus-5-5",
     ) -> Dict[str, float]:
         """
         Track a single LLM call.
