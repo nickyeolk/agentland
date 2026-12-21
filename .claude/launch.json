@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sop-lab",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "src.sop.cli", "serve", "--port", "8100"],
+      "port": 8100
+    }
+  ]
+}

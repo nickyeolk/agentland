@@ -1,0 +1,24 @@
+{
+  "case_id": "sop-forecast-bias-004",
+  "seed": 616473719,
+  "tier": "T3",
+  "split": "test",
+  "interventions": [
+    {
+      "template": "forecast_bias",
+      "params": {
+        "family": 0,
+        "region": 2,
+        "start_week": 96,
+        "bias": 0.3
+      }
+    }
+  ],
+  "red_herrings": [
+    "minor_downtime",
+    "late_delivery"
+  ],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0"
+}

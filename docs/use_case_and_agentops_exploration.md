@@ -67,76 +67,13 @@ A use case is "interesting" for Agent Ops when it produces interesting *failures
 
 ---
 
-## 2. Candidate use cases
+## 2. Use cases
 
-### A. Scenario & Opportunity Analyst (markets) — **recommended**
+### 2.1 Pipeline or agent: the test
 
-> "If oil goes to $110 and the Fed cuts 50bp, which names on our watchlist are most exposed, which
-> benefit, and why?" → a cited memo with a scenario table, computed sensitivities and a confidence rating.
-
-| Capability | Concretely |
-|---|---|
-| RAG knowledge base | 10-K/10-Q filings + earnings-call transcripts for a 20–30 company watchlist (SEC EDGAR, free); a synthetic "house view" / research-notes corpus; historical scenario playbooks (2008, 2020, 2022 rate shock) |
-| Tools | SEC EDGAR XBRL *company facts* API (structured financials), FRED (macro series), price history (Stooq / yfinance), a SQLite watchlist/portfolio DB |
-| Web search | Recent news and events (self-hosted SearXNG) |
-| Code exec | Python sandbox: ratio calc, regress returns on oil/rates factors, Monte Carlo scenario P&L, charts |
-| High-stakes action | "Publish memo" / "add to watchlist" requires human approval |
-| Golden set | Numeric questions answerable from filings — use the open **FinanceBench** sample (Patronus AI, on Hugging Face) as a starting golden set, plus your own scenario questions with SME-written rubrics |
-
-Why it's good for Agent Ops: numeric answers are checkable; citations make RAG faithfulness visible;
-long filings make cost blow-ups real; news pages are a realistic prompt-injection vector; different
-models genuinely differ on financial reasoning, so model benchmarking is meaningful.
-
-Caveat: position it as a *research assistant*, not advice. Outputs should say so.
-
-### B. Supply Chain Disruption War Room (operations planning) — strong alternative
-
-> "A typhoon is closing Kaohsiung port for 5 days. What's our stockout risk by SKU, and what are the mitigation options?"
-
-- KB: supplier contracts (force-majeure clauses, alt-supplier terms), BCP playbooks, past incident post-mortems
-- Tools: synthetic ERP in SQLite/Postgres (BOM, inventory, open POs, lead times), shipping-lane lookup
-- Web: weather / port / strike / sanctions news
-- Code: Monte Carlo inventory simulation, cost-of-mitigation optimisation (PuLP / OR-Tools)
-- High-stakes action: "expedite PO" / "switch supplier" with approval
-- Golden set: **you generate the world**, so you can plant ground truth (e.g., SKU X *will* stock out on day 3). Excellent eval control, at the cost of building a data generator.
-
-### C. Regulatory Change Impact Analyst (risk & compliance)
-
-New regulation (e.g., EU AI Act guidance, MAS/SEC notices) → gap analysis against an internal
-policy & controls library → remediation tasks. The book's own Example 2 (§4.3.4). Very corporate,
-strong governance story, weaker on code execution and numeric ground truth.
-
-### D. Incident Commander / SRE copilot (dogfooding)
-
-The agent investigates *AgentLand's own* Prometheus metrics, logs and traces using runbooks and
-post-mortems as its KB, and runs `kubectl`/shell diagnostics. Great bash/tool story and very meta,
-but less attention-grabbing for business audiences.
-
-### E. Vendor / M&A Due Diligence
-
-Data room docs (RAG) + web (litigation, news, sanctions lists) + financial ratio calc → red-flag
-report. Good, but overlaps with A and lacks easy ground truth.
-
-### Scoring
-
-| | RAG | Tools | Web | Code | Ground truth | HITL | Free data | Wow |
-|---|---|---|---|---|---|---|---|---|
-| **A. Scenario & Opportunity** | ●●● | ●●● | ●●● | ●●● | ●●○ | ●●○ | ●●● | ●●● |
-| **B. Supply Chain War Room** | ●●○ | ●●● | ●●○ | ●●● | ●●● | ●●● | ●●○ (synthetic) | ●●● |
-| C. Regulatory Impact | ●●● | ●○○ | ●●● | ●○○ | ●○○ | ●●○ | ●●● | ●●○ |
-| D. SRE copilot | ●●○ | ●●● | ●○○ | ●●● | ●●○ | ●●○ | ●●● | ●●○ |
-| E. Due diligence | ●●● | ●●○ | ●●● | ●○○ | ●○○ | ●●○ | ●●○ | ●●○ |
-
-**Pick A** for appeal and free real data. Pick **B** if you value total control of ground truth
-over real-world data. Keep the existing support triage as a smoke test / "hello world" domain.
-
----
-
-## 2b. Genuinely agentic use cases (added 2026-12-19)
-
-The use cases above all need RAG, tools, web search and code, but most of them can be written as
-a fixed pipeline (retrieve → fetch data → compute → write). A use case is genuinely agentic only
-when the pipeline can't be written in advance.
+Every candidate below needs RAG, tools, web search and code, but most can still be written as a
+fixed pipeline (retrieve → fetch data → compute → write). A use case is genuinely agentic only when
+the pipeline can't be written in advance.
 
 **The test:** could you list the tool calls before seeing any data? If yes, it's a pipeline. It's
 agentic when:
@@ -146,21 +83,19 @@ agentic when:
 3. it forms hypotheses, tests them and drops the wrong ones;
 4. it must judge when it has enough evidence to stop.
 
-**Re-checking the earlier picks:**
-- *Scenario & Opportunity Analyst* as specified is mostly a pipeline in disguise: the steps for
-  "impact of oil at $110" are knowable up front. It only becomes agentic as an open-ended hunt
-  ("find what's mispriced and why"), which is hard to grade.
-- *Supply Chain War Room*: the stockout simulation is a pipeline. The agentic part is discovering
-  hidden multi-tier exposure (news reveals a sub-supplier you didn't know you depended on).
+Corporate processes such as procure-to-pay are mostly pipelines by design: they are built to be
+repeatable and auditable, and rules or RPA already run the happy path. Their agentic part is almost
+always the same shape: **investigating an exception or a variance**, where the next query depends
+on what the last one found. Section 3.1 describes the levels between a fixed pipeline and a full
+agent, and the Agent Ops practices each level adds.
 
-### Candidates that pass the test
+### 2.2 Candidates that pass the test
 
-**A. Financial-crime investigator (recommended).** Starts from a transaction-monitoring alert.
-The agent follows the money hop by hop, choosing which counterparties to expand based on what it
-finds; reads the customer's KYC file and the bank's AML policy and typology guides (RAG); checks
-adverse media and sanctions (web search); runs Python to test for patterns (cycles, fan-in,
-structuring); decides which typology fits and drafts a suspicious-activity narrative. A human
-decides whether to file.
+**A. Financial-crime investigator.** Starts from a transaction-monitoring alert. The agent follows
+the money hop by hop, choosing which counterparties to expand based on what it finds; reads the
+customer's KYC file and the bank's AML policy and typology guides (RAG); checks adverse media and
+sanctions (web search); runs Python to test for patterns (cycles, fan-in, structuring); decides
+which typology fits and drafts a suspicious-activity narrative. A human decides whether to file.
 - *Ground truth:* IBM's AMLworld synthetic transactions ([IBM/AML-Data](https://github.com/IBM/AML-Data),
   [paper](https://arxiv.org/abs/2306.16424)) label laundering transactions and model eight
   typologies (fan-out, fan-in, gather-scatter, scatter-gather, cycles, random, bipartite, stack).
@@ -176,43 +111,128 @@ decides whether to file.
   articles behind the search tool; this also gives a natural prompt-injection test (plant a
   malicious article).
 
-**B. Incident root-cause investigator (strong runner-up).** A demo microservice app with injected
-faults; the agent queries metrics, logs and traces, runs `kubectl`/shell diagnostics, reads
-runbooks and post-mortems (RAG), searches vendor docs and known issues, then names the root cause
-and proposes a fix for a human to apply.
+**B. S&OP variance and gap investigator.** Sales and Operations Planning runs monthly: demand
+review, supply review, reconciliation, executive meeting. Forecasting and supply optimisation are
+solvers. The agentic parts:
+- *Variance investigation*: "why did we miss plan in the Southeast by 12%?" The cause could be
+  forecast bias, a promotion that pulled demand forward, a supplier delay, a capacity outage or a
+  data error. Each finding redirects the next query.
+- *Gap reconciliation*: when demand exceeds supply, generate options (overtime, alternate supplier,
+  reallocating stock between regions, delaying a launch), run each through the solver in Python,
+  and check them against policy (RAG over contracts and service levels) and outside signals (web
+  search for port disruptions and commodity prices).
+- *Executive pack*: a recommendation with trade-offs; a human decides.
+
+It has the highest executive appeal (COO, CFO) and the most natural use of web search and Python.
+It also absorbs the agentic part of a supply-chain disruption war room: discovering hidden
+multi-tier exposure, such as news revealing a sub-supplier you didn't know you depended on.
+**Weakness:** no public labelled data, so it needs a simulated company with injected causes. The
+design is in [sop_investigator_plan.md](sop_investigator_plan.md).
+
+**C. Incident root-cause investigator.** A demo microservice app with injected faults; the agent
+queries metrics, logs and traces, runs `kubectl`/shell diagnostics, reads runbooks and post-mortems
+(RAG), searches vendor docs and known issues, then names the root cause and proposes a fix for a
+human to apply. A dogfooding variant investigates agentland's own Prometheus metrics, logs and
+traces.
 - *Ground truth:* the injected fault. Benchmarks exist: Microsoft's
   [AIOpsLab](https://www.microsoft.com/en-us/research/publication/aiopslab-a-holistic-framework-for-evaluating-ai-agents-for-enabling-autonomous-cloud)
   (fault injection, detection to mitigation tasks) and IBM's ITBench (SRE, compliance and FinOps
   scenarios) ([comparison](https://arxiv.org/html/2603.00468)).
 - Best fit for bash; dogfoods the same observability stack. Appeals to IT/ops more than business.
 
-**C. Business data investigator.** "Why did fees for merchant X jump?" over payments data plus a
+**D. Business data investigator.** "Why did fees for merchant X jump?" over payments data plus a
 written manual: read the docs, explore, compute, verify. Ready-made benchmark:
 [DABstep](https://huggingface.co/blog/dabstep) from Adyen and Hugging Face, 450+ tasks from real
 operational workloads, CC BY 4.0, with hard tasks that top agents mostly failed at launch. Weak on
 web search; best used as an eval for a data-analysis sub-agent.
 
-**D. Cyber threat investigator.** Investigate an alert across security logs, pivoting on
-indicators. Benchmark: Microsoft's
-[ExCyTIn-Bench](https://arxiv.org/abs/2507.14201) (57 Sentinel log tables, questions generated from
-incident graphs, partial credit per investigative step). Strong CISO appeal; least connected to the
-finance theme.
+**E. Cyber threat investigator.** Investigate an alert across security logs, pivoting on
+indicators. Benchmark: Microsoft's [ExCyTIn-Bench](https://arxiv.org/abs/2507.14201) (57 Sentinel
+log tables, questions generated from incident graphs, partial credit per investigative step).
+Strong CISO appeal; least connected to the finance theme.
 
-**E. Counterparty due diligence.** Resolve an entity, walk its ownership chain, screen sanctions
-and adverse media. Agentic, but free registry data is thin and ground truth is weak.
+**F. Counterparty and vendor due diligence.** Resolve an entity, walk its ownership chain, read the
+data room (RAG), screen sanctions, litigation and adverse media, compute financial ratios, and
+write a red-flag report. Agentic, but free registry data is thin and ground truth is weak.
+
+**G. Procure-to-pay exception resolver.** The agentic slices are invoice exception resolution (a
+three-way match fails: contract price change, partial delivery, missing goods receipt, unit
+mix-up or duplicate, each needing a different line of inquiry), duplicate and fraudulent payment
+recovery (the financial-crime pattern inside the company), and vendor onboarding due diligence
+(F). Data: the BPI Challenge 2019 event log is a real purchasing log with match categories, but it
+does not record why exceptions happened, so causes must still be planted. Licence not yet checked.
+Credible but narrow; its best part overlaps with A.
+
+**Other corporate processes, rated against the same test:**
+
+| Process | Agentic slice | Rating |
+|---|---|---|
+| Record-to-report / financial close | Account reconciliation breaks; flux (variance) explanations for the close pack | Strong |
+| FP&A budgeting and forecasting | Budget-versus-actual variance explanation; driver analysis | Strong |
+| Integrated business planning (IBP) | As S&OP, plus the financial reconciliation of the plan | Strong (superset of B) |
+| Order-to-cash | Credit holds, deduction and dispute resolution, collections prioritisation | Medium |
+| Plan-to-produce | Rescheduling after a machine or material disruption (mostly a solver) | Medium |
+| Quote-to-contract | Non-standard clause review against the playbook (mostly retrieval) | Medium–low |
+| Hire-to-retire | Few; mostly workflow and policy Q&A | Low |
+
+### 2.3 Candidates that are mostly pipelines
+
+These were the first candidates considered. They still exercise RAG, tools, web search and code,
+and they make good pipeline baselines, but the steps are knowable up front.
+
+**Scenario & Opportunity Analyst (markets).** "If oil goes to $110 and the Fed cuts 50bp, which
+names on our watchlist are most exposed, which benefit, and why?" → a cited memo with a scenario
+table and computed sensitivities. KB: 10-K/10-Q filings and earnings-call transcripts (SEC EDGAR,
+free), a research-notes corpus, historical scenario playbooks. Tools: SEC EDGAR XBRL company facts,
+FRED, price history (Stooq / yfinance), a watchlist DB. Code: factor regressions, Monte Carlo
+scenario P&L. Golden set: the open **FinanceBench** sample (Patronus AI, on Hugging Face) plus
+scenario questions with SME rubrics. It becomes agentic only as an open-ended hunt ("find what's
+mispriced and why"), which is hard to grade. Position it as a research assistant, not advice.
+
+**Supply Chain Disruption War Room.** "A typhoon is closing Kaohsiung port for 5 days. What's our
+stockout risk by SKU, and what are the mitigation options?" The stockout simulation is a pipeline;
+the agentic part (hidden multi-tier exposure) is folded into B, which uses the same simulated
+company.
+
+**Regulatory Change Impact Analyst.** New regulation → gap analysis against an internal policy and
+controls library → remediation tasks. The book's own Example 2 (§4.3.4). Very corporate with a
+strong governance story, but mostly retrieval, with little code and weak numeric ground truth.
+
+### 2.4 Scoring and recommendation
+
+More dots is better. For data effort, more dots means less work.
 
 | | Agentic depth | RAG | Tools | Web | Code/bash | Ground truth | Corporate appeal | Data effort |
 |---|---|---|---|---|---|---|---|---|
 | **A. Financial crime** | ●●● | ●●● | ●●● | ●●○ (simulated) | ●●● | ●●● | ●●● | ●●○ |
-| **B. Incident RCA** | ●●● | ●●○ | ●●● | ●●○ | ●●● | ●●● | ●●○ | ●○○ (heavy setup) |
-| C. Data investigator | ●●○ | ●●○ | ●●○ | ●○○ | ●●● | ●●● | ●●○ | ●●● (ready-made) |
-| D. Threat investigator | ●●● | ●●○ | ●●● | ●●○ | ●●○ | ●●● | ●●● | ●●○ |
-| E. Due diligence | ●●● | ●●○ | ●●○ | ●●● | ●○○ | ●○○ | ●●○ | ●○○ |
+| **B. S&OP investigator** | ●●● | ●●○ | ●●● | ●●● | ●●● | ●●● (planted) | ●●● | ●○○ (simulator) |
+| C. Incident RCA | ●●● | ●●○ | ●●● | ●●○ | ●●● | ●●● | ●●○ | ●○○ (heavy setup) |
+| D. Data investigator | ●●○ | ●●○ | ●●○ | ●○○ | ●●● | ●●● | ●●○ | ●●● (ready-made) |
+| E. Threat investigator | ●●● | ●●○ | ●●● | ●●○ | ●●○ | ●●● | ●●● | ●●○ |
+| F. Due diligence | ●●● | ●●● | ●●○ | ●●● | ●○○ | ●○○ | ●●○ | ●○○ |
+| G. P2P exceptions | ●●○ | ●●○ | ●●○ | ●○○ | ●●○ | ●○○ | ●●○ | ●●○ |
+| Scenario Analyst | ●○○ | ●●● | ●●● | ●●● | ●●● | ●●○ | ●●● | ●●● (real, free) |
+| Supply Chain War Room | ●○○ | ●●○ | ●●● | ●●○ | ●●● | ●●● | ●●● | ●○○ (synthetic) |
+| Regulatory Impact | ●○○ | ●●● | ●○○ | ●●● | ●○○ | ●○○ | ●●○ | ●●● |
 
-**Recommendation:** A. It keeps the finance and risk framing, has labelled ground truth, and needs
-human sign-off by nature. It also makes the book's key architecture question testable: build a
-fixed pipeline version and an agent version, run both on the same labelled alerts, and see whether
-the autonomy pays for its cost.
+**Recommendation:**
+- **A** is the fastest route to a credible golden set. It keeps the finance and risk framing, has
+  labelled ground truth, and needs human sign-off by nature.
+- **B** is the stronger choice for a business audience. One simulated company could also host the
+  financial-close and FP&A variance cases, since they share the same data and the same "explain
+  the gap" pattern.
+- Either way, build a fixed-pipeline version and an agent version and run both on the same cases.
+  That makes the book's key architecture question testable: does the autonomy pay for its cost?
+- Keep the existing support triage as a smoke test / "hello world" domain.
+
+### 2.5 B in detail
+
+The S&OP investigator's simulation and evaluation plan has its own document:
+[sop_investigator_plan.md](sop_investigator_plan.md). In short: a weekly forward simulator of a
+small company; root causes injected as interventions, with twin runs (with and without the cause)
+giving the answer key; an observation layer that is the only thing the agent can read; a reviewed
+catalogue of cause templates in difficulty tiers; and phases that build the Agent Ops practice
+alongside the agent, ending with the simulator acting as live traffic with known answers.
 
 ---
 
@@ -229,6 +249,26 @@ loops for single-tool tasks*, and this is how you prove or disprove that for you
 5. **Reflection / critic** — any of the above + a verifier that checks citations and numbers before answering.
 
 Each is an "agent version" with the same tool registry, scored on quality, cost, latency and step count.
+
+### 3.1 From pipeline to agent: what each level adds to Agent Ops
+
+Agency is a dial, not a switch. What matters is who picks the next step and how many paths are
+possible. Each level keeps the Agent Ops practices of the levels above it and adds the ones in the
+last column.
+
+| Level | Who picks the next step | Possible paths | Agent Ops that starts at this level |
+|---|---|---|---|
+| **1. Fixed pipeline** (prompt chain) | Code | One | Baseline for every level: a span per step, per-step token and cost tracking, component evals per LLM step plus an end-to-end eval, schema validation of outputs, prompt and model versioning, golden set |
+| **2. Pipeline with gates and routing** | Code, using model outputs as signals | A few, all listed in advance | Router accuracy (confusion matrix against labelled routes); gate pass and fail rates per step; cost and latency reported per route, since branches differ; golden set must cover every branch |
+| **3. Evaluator-optimizer** (accept/reject and redo) | Model chooses from a fixed menu | Bounded, can all be drawn | Iteration cap; first-pass acceptance rate; iterations per run (cost and latency now vary); accept-after-cap rate; critic calibration against expert labels (the critic is a judge); critic independence from the generator |
+| **4. Orchestrator-workers** | Model splits the work at run time into predefined worker types | Fixed shape, variable number and content | Plan-quality eval (right subtasks, nothing missing); fan-out limits and per-request budgets; trace trees with parent-child spans; worker-level failure isolation and partial-result handling; concurrency in load tests |
+| **5. Agent** (tool loop) | Model: any tool, any arguments, when to stop | Open-ended | Trajectory evals (tool choice, arguments, redundant steps); step and token budgets with loop detection; run each case 3 to 5 times and measure consistency; stop-quality (premature or never-ending); least-privilege tool registry and audit of every call; prompt-injection red-teaming through tool outputs; recorded tool responses for reproducible evals; human approval before consequential actions |
+| **6. Multi-agent** (agents calling agents) | Several models, each with its own loop | Open-ended, compounding | Hand-off evals (right agent, enough context passed); attribution of failures and cost to the agent responsible; identity and permission propagation across agents; protection against cascading loops between agents |
+
+Most production systems are hybrids: a pipeline with one agentic node, such as the variance
+investigation step inside an S&OP cycle. That keeps agent-level cost and unpredictability where the
+problem needs it, and makes a clean experiment possible: swap the agentic node for a fixed version
+and measure what the autonomy buys.
 
 ---
 

@@ -1,0 +1,21 @@
+{
+  "case_id": "sop-quality-hold-017",
+  "seed": 950843179,
+  "tier": "T2",
+  "split": "dev",
+  "interventions": [
+    {
+      "template": "quality_hold",
+      "params": {
+        "component": 5,
+        "start_week": 95,
+        "duration_weeks": 4,
+        "hold_weeks": 4
+      }
+    }
+  ],
+  "red_herrings": [],
+  "include_hint_documents": false,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0"
+}

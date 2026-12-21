@@ -1,4 +1,4 @@
-.PHONY: help install install-dev run test test-unit test-integration test-evaluation evaluate lint format clean
+.PHONY: help install install-dev run test test-unit test-integration test-evaluation evaluate lint format clean sop-all sop-check sop-probe sop-serve
 
 help:
 	@echo "AgentLand - Multi-Agent Customer Support System"
@@ -10,6 +10,8 @@ help:
 	@echo "  make test              Run all tests"
 	@echo "  make test-unit         Run unit tests only"
 	@echo "  make test-integration  Run integration tests only"
+	@echo "  make sop-all           S&OP lab: generate, build and validate the case set"
+	@echo "  make sop-serve         S&OP lab web app on http://127.0.0.1:8100"
 	@echo "  make test-evaluation   Run evaluation tests only"
 	@echo "  make evaluate          Run paid LLM-judge evals (DeepEval, real model)"
 	@echo "  make lint              Run linter (ruff)"
@@ -40,6 +42,18 @@ test-evaluation:
 evaluate:
 	@echo "Running LLM-judge evals with DeepEval (real model calls; costs money)..."
 	RUN_LLM_EVALS=1 USE_MOCK_LLM=false deepeval test run tests/evaluation/test_deepeval_quality.py
+
+sop-all:
+	python -m src.sop.cli all
+
+sop-check:
+	python -m src.sop.cli check
+
+sop-probe:
+	python -m src.sop.cli llm-probe
+
+sop-serve:
+	python -m src.sop.cli serve
 
 lint:
 	ruff check src/ config/ tests/

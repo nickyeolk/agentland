@@ -1,0 +1,21 @@
+{
+  "case_id": "sop-supplier-delay-013",
+  "seed": 879340588,
+  "tier": "T2",
+  "split": "dev",
+  "interventions": [
+    {
+      "template": "supplier_delay",
+      "params": {
+        "supplier": 0,
+        "start_week": 97,
+        "duration_weeks": 6,
+        "extra_weeks": 3
+      }
+    }
+  ],
+  "red_herrings": [],
+  "include_hint_documents": false,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0"
+}

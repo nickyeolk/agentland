@@ -11,6 +11,21 @@ Production-ready multi-agent customer support system with comprehensive observab
 - **FastAPI Backend**: Async API with automatic documentation
 - **Production-Ready**: Error handling, retries, rate limiting, health checks
 
+## S&OP investigator lab (new)
+
+A second domain for exploring agent architectures and Agent Ops: a simulated company whose
+plan-versus-actual gaps have known root causes. Phase 1 (the simulator and case set) is built.
+
+```bash
+python -m src.sop.cli llm-probe   # check the local Qwen model and OpenRouter (tool calling, JSON output)
+python -m src.sop.cli all         # generate manifests, build 42 cases, run the validation checks
+python -m src.sop.cli serve       # explore cases and Agent Ops records at http://127.0.0.1:8100
+```
+
+- Design: [docs/sop_investigator_plan.md](docs/sop_investigator_plan.md)
+- Decisions: [docs/decisions.md](docs/decisions.md)
+- Code: `sim/` (simulator), `src/sop/` (lab), case manifests in `cases/sop/`; built data goes to `data/` (not in git)
+
 ## Quick Start
 
 ### 1. Install Dependencies

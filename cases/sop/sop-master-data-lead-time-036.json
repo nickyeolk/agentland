@@ -1,0 +1,24 @@
+{
+  "case_id": "sop-master-data-lead-time-036",
+  "seed": 1346425548,
+  "tier": "T3",
+  "split": "test",
+  "interventions": [
+    {
+      "template": "master_data_lead_time",
+      "params": {
+        "component": 8,
+        "start_week": 92,
+        "old": 5,
+        "new": 3
+      }
+    }
+  ],
+  "red_herrings": [
+    "minor_downtime",
+    "late_delivery"
+  ],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0"
+}

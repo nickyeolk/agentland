@@ -1,0 +1,24 @@
+{
+  "case_id": "sop-line-downtime-024",
+  "seed": 2017767050,
+  "tier": "T3",
+  "split": "test",
+  "interventions": [
+    {
+      "template": "line_downtime",
+      "params": {
+        "line": 1,
+        "start_week": 99,
+        "duration_weeks": 2,
+        "availability": 0.3
+      }
+    }
+  ],
+  "red_herrings": [
+    "minor_downtime",
+    "late_delivery"
+  ],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0"
+}

@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S&amp;OP investigator lab</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbfbfa,#111416);--panel:light-dark(#ffffff,#181c1f);--ink:light-dark(#16181b,#e6eaec);
+--soft:light-dark(#5b636b,#9aa5ad);--rule:light-dark(#e3e6e8,#2a3034);--teal:light-dark(#0b6b72,#4fc1c8);--tint:light-dark(#eaf4f4,#14262a);
+--amber:light-dark(#9a6200,#e0a43c);--amber-tint:light-dark(#fdf3e1,#2b2213);--red:light-dark(#b3261e,#ff8a80);--red-tint:light-dark(#fdeceb,#2d1716);
+--green:light-dark(#1d7a3a,#6fd08c);--green-tint:light-dark(#e8f5ec,#142519);--grey:light-dark(#8a939b,#6b757d)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14.5px/1.5 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+header{display:flex;align-items:center;gap:24px;padding:12px 24px;border-bottom:1px solid var(--rule);background:var(--panel);position:sticky;top:0;z-index:5}
+header h1{font-size:16px;margin:0;font-weight:650;white-space:nowrap}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav a{color:var(--soft);text-decoration:none;padding:6px 12px;border-radius:6px;font-weight:500}
+nav a.on{color:var(--ink);background:var(--tint)}
+nav a:hover{color:var(--ink)}
+.meta{margin-left:auto;color:var(--soft);font-size:12.5px;white-space:nowrap}
+main{max-width:1280px;margin:0 auto;padding:24px}
+h2{font-size:20px;margin:0 0 4px;font-weight:650}
+h3{font-size:15px;margin:0 0 10px;font-weight:650}
+.sub{color:var(--soft);margin:0 0 18px;max-width:85ch}
+.grid{display:grid;gap:16px}
+.g4{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.g2{grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr))}
+.card{background:var(--panel);border:1px solid var(--rule);border-radius:10px;padding:16px 18px}
+.stat .n{font-size:28px;font-weight:650;line-height:1.1}
+.stat .l{color:var(--soft);font-size:13px}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{text-align:left;padding:7px 10px 7px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:600;color:var(--soft);font-size:12.5px;text-transform:uppercase;letter-spacing:.03em}
+tr.click{cursor:pointer}tr.click:hover td{background:var(--tint)}
+.chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.pass,.done{background:var(--green-tint);color:var(--green)}
+.warn,.partial,.next{background:var(--amber-tint);color:var(--amber)}
+.fail{background:var(--red-tint);color:var(--red)}
+.planned,.neutral{background:var(--tint);color:var(--soft)}
+.t0{background:var(--tint);color:var(--soft)}.t1{background:var(--green-tint);color:var(--green)}.t2{background:var(--amber-tint);color:var(--amber)}.t3{background:var(--red-tint);color:var(--red)}
+.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px}
+.muted{color:var(--soft)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+button,select,textarea,input{font:inherit;color:inherit}
+button{background:var(--teal);color:var(--panel);border:0;border-radius:6px;padding:7px 14px;font-weight:600;cursor:pointer}
+button.ghost{background:transparent;color:var(--teal);border:1px solid var(--teal)}
+select,input{background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:6px 8px}
+textarea{width:100%;min-height:84px;background:var(--panel);border:1px solid var(--rule);border-radius:6px;padding:8px;font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.alert{border-left:4px solid var(--amber)}
+.answer{border-left:4px solid var(--teal)}
+details summary{cursor:pointer;color:var(--teal);font-weight:600}
+pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:10px;font-size:12px;max-height:340px;overflow:auto}
+.chart svg{width:100%;height:auto;display:block}
+.chart .ax{stroke:var(--rule)}.chart text{fill:var(--soft);font-size:11px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--soft);margin-top:6px}
+.legend i{display:inline-block;width:18px;height:0;border-top:2.5px solid;vertical-align:middle;margin-right:5px}
+.heat{display:grid;grid-template-columns:110px repeat(4,1fr);gap:3px;font-size:12.5px}
+.heat div{padding:7px 6px;border-radius:4px;text-align:center}
+.heat .h{background:transparent;color:var(--soft);font-weight:600}
+.heat .hit{outline:2px solid var(--teal);outline-offset:-2px}
+.doc{border-top:1px solid var(--rule);padding:10px 0}
+.doc:first-child{border-top:0}
+.scroll{overflow-x:auto}
+.empty{color:var(--soft);padding:20px 0}
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;font-size:13.5px}
+.kv b{color:var(--soft);font-weight:500}
+</style>
+</head>
+<body>
+<header>
+  <h1>S&amp;OP investigator lab</h1>
+  <nav id="nav">
+    <a href="#overview">Overview</a><a href="#cases">Cases</a><a href="#company">Company</a><a href="#ops">Agent Ops</a>
+  </nav>
+  <div class="meta" id="meta"></div>
+</header>
+<main id="app"><p class="empty">Loading…</p></main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const fmt = (n, d=0) => n == null ? "–" : Number(n).toLocaleString(undefined, {maximumFractionDigits:d, minimumFractionDigits:d});
+const pct = (n, d=1) => n == null ? "–" : (n*100).toFixed(d) + "%";
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error((await r.json().catch(()=>({detail:r.statusText}))).detail || r.statusText);
+  return r.json();
+}
+const chip = (s, cls) => `<span class="chip ${cls || String(s).toLowerCase()}">${esc(s)}</span>`;
+const css = v => getComputedStyle(document.body).getPropertyValue(v).trim();
+
+// ---------------------------------------------------------------- line chart (hand-drawn SVG)
+function lineChart({series, bands = [], markers = [], yFmt = v => fmt(v), height = 240, xLabel = "week", zeroLine = false, xMax = null}) {
+  const W = 720, H = height, L = 58, R = 14, T = 12, B = 44;
+  const pts = series.flatMap(s => s.points);
+  if (!pts.length) return `<p class="empty">No data</p>`;
+  let x0 = Math.min(...pts.map(p => p[0])), x1 = Math.max(xMax ?? -Infinity, ...pts.map(p => p[0]), ...bands.map(b => b.x1));
+  let y0 = Math.min(...pts.map(p => p[1])), y1 = Math.max(...pts.map(p => p[1]));
+  if (zeroLine) { y0 = Math.min(y0, 0); y1 = Math.max(y1, 0); }
+  const pad = (y1 - y0) * 0.08 || 1; y0 -= pad; y1 += pad;
+  const sx = x => L + (x - x0) / ((x1 - x0) || 1) * (W - L - R);
+  const sy = y => T + (1 - (y - y0) / ((y1 - y0) || 1)) * (H - T - B);
+  let g = "";
+  for (const b of bands) g += `<rect x="${sx(b.x0)}" y="${T}" width="${Math.max(2, sx(b.x1) - sx(b.x0))}" height="${H-T-B}" fill="${css('--amber-tint')}"/><text x="${sx(b.x0)-4}" y="${T+12}" text-anchor="end">${esc(b.label)}</text>`;
+  for (let i = 0; i <= 4; i++) { const v = y0 + (y1 - y0) * i / 4; g += `<line class="ax" x1="${L}" x2="${W-R}" y1="${sy(v)}" y2="${sy(v)}"/><text x="${L-6}" y="${sy(v)+4}" text-anchor="end">${esc(yFmt(v))}</text>`; }
+  const ticks = 6; for (let i = 0; i <= ticks; i++) { const v = Math.round(x0 + (x1 - x0) * i / ticks); g += `<text x="${sx(v)}" y="${H-B+16}" text-anchor="middle">${v}</text>`; }
+  g += `<text x="${(L + W - R) / 2}" y="${H-6}" text-anchor="middle" opacity=".7">${esc(xLabel)}</text>`;
+  if (zeroLine) g += `<line x1="${L}" x2="${W-R}" y1="${sy(0)}" y2="${sy(0)}" stroke="${css('--soft')}" stroke-width="1"/>`;
+  for (const m of markers) g += `<line x1="${sx(m.x)}" x2="${sx(m.x)}" y1="${T}" y2="${H-B}" stroke="${css('--teal')}" stroke-dasharray="3 3"/><text x="${sx(m.x)-4}" y="${T+28}" text-anchor="end" fill="${css('--teal')}">${esc(m.label)}</text>`;
+  for (const s of series) {
+    const d = s.points.map((p, i) => `${i ? "L" : "M"}${sx(p[0]).toFixed(1)},${sy(p[1]).toFixed(1)}`).join("");
+    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" ${s.dash ? `stroke-dasharray="${s.dash}"` : ""} stroke-linejoin="round"/>`;
+  }
+  const legend = series.map(s => `<span><i style="border-top-color:${s.color};${s.dash ? "border-top-style:dashed" : ""}"></i>${esc(s.name)}</span>`).join("");
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(series.map(s=>s.name).join(', '))}">${g}</svg><div class="legend">${legend}</div></div>`;
+}
+
+// ---------------------------------------------------------------- views
+async function viewOverview() {
+  const o = await api("/api/overview");
+  $("#meta").textContent = `sim ${o.sim_version} · ${o.git || "no git"}`;
+  const counts = s => o.checks.filter(c => c.status === s).length;
+  const llmOk = o.llm_checks.filter(c => c.status === "pass").length;
+  return `
+  <h2>Phase 1: the simulated company and its case set</h2>
+  <p class="sub">A small synthetic consumer-goods company (20 products, 3 regions, 2 plants, 5 suppliers) simulated weekly for two years. Each case injects a root cause, runs the simulation with and without it, and keeps the difference as the answer key. The investigator only ever sees the observed tables and documents.</p>
+  <div class="grid g4">
+    <div class="card stat"><div class="n">${o.cases}</div><div class="l">cases (${Object.entries(o.by_split).map(([k,v])=>`${v} ${k}`).join(", ")})</div></div>
+    <div class="card stat"><div class="n">${o.catalogue.filter(t=>t.active).length}<span class="muted" style="font-size:16px"> / ${o.catalogue.length}</span></div><div class="l">active cause templates</div></div>
+    <div class="card stat"><div class="n">${counts("pass")}<span class="muted" style="font-size:16px"> pass · ${counts("warn")} warn · ${counts("fail")} fail</span></div><div class="l">validation checks (${esc(o.check_run || "not run")})</div></div>
+    <div class="card stat"><div class="n">${llmOk}<span class="muted" style="font-size:16px"> / ${o.llm_checks.length}</span></div><div class="l">LLM capability probes passing</div></div>
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Validation checks</h3>
+      <table>${o.checks.map(c => `<tr><td style="width:90px">${chip(c.status)}</td><td><b>${esc(c.name)}</b><div class="muted">${esc(c.summary)}</div></td></tr>`).join("") || `<tr><td class="empty">Run <span class="mono">python -m src.sop.cli check</span></td></tr>`}</table>
+      <p class="muted" style="margin-top:10px">Details in <a href="#ops">Agent Ops</a>.</p></div>
+    <div class="card"><h3>Roadmap</h3>
+      <table>${o.phases.map(p => `<tr><td style="width:30px"><b>${p.phase}</b></td><td style="width:90px">${chip(p.status)}</td><td><b>${esc(p.name)}</b><div class="muted">${esc(p.note)}</div></td></tr>`).join("")}</table></div>
+  </div>
+  <div class="card" style="margin-top:16px"><h3>Cause catalogue</h3><div class="scroll"><table>
+    <tr><th>Template</th><th>Category</th><th>Tier</th><th>Cases</th><th>Evidence should show in</th><th>Status</th></tr>
+    ${o.catalogue.map(t => `<tr><td><b>${esc(t.name)}</b><div class="muted">${esc(t.description)}</div></td><td>${esc(t.category)}</td><td>${chip(t.base_tier, t.base_tier.toLowerCase())}</td><td>${t.cases}</td><td class="mono">${t.evidence_tables.join(", ")}</td>
+      <td>${t.active ? (t.held_out ? chip("held out", "warn") : chip("active", "pass")) : chip("inactive", "fail") + `<div class="muted" style="max-width:280px">${esc(t.inactive_reason)}</div>`}</td></tr>`).join("")}
+  </table></div></div>`;
+}
+
+let caseFilter = {tier: "", split: "", template: ""};
+async function viewCases() {
+  const rows = await api("/api/cases");
+  const templates = [...new Set(rows.flatMap(r => r.templates.length ? r.templates : ["no_cause"]))].sort();
+  const sel = (k, opts) => `<select data-k="${k}"><option value="">all ${k}s</option>${opts.map(o => `<option ${caseFilter[k]===o?"selected":""}>${esc(o)}</option>`).join("")}</select>`;
+  const shown = rows.filter(r => (!caseFilter.tier || r.tier === caseFilter.tier) && (!caseFilter.split || r.split === caseFilter.split)
+    && (!caseFilter.template || (r.templates.length ? r.templates : ["no_cause"]).includes(caseFilter.template)));
+  setTimeout(() => document.querySelectorAll("select[data-k]").forEach(s => s.onchange = () => { caseFilter[s.dataset.k] = s.value; route(); }));
+  return `<h2>Cases</h2>
+  <p class="sub">Each row is one investigation. The alert is what the investigator receives; the template is the hidden answer. Tiers: T0 no cause, T1 evidence where the gap shows, T2 upstream or disguised, T3 with red herrings.</p>
+  <div class="row" style="margin-bottom:12px">${sel("tier", ["T0","T1","T2","T3"])}${sel("split", ["dev","test","held_out"])}${sel("template", templates)}<span class="muted">${shown.length} of ${rows.length}</span></div>
+  <div class="card scroll"><table>
+    <tr><th>Case</th><th>Tier</th><th>Split</th><th>Alert (what the agent sees)</th><th>Gap</th><th>Root cause (hidden)</th><th>Cause explains</th></tr>
+    ${shown.map(r => `<tr class="click" onclick="location.hash='#case/${r.case_id}'"><td class="mono">${esc(r.case_id)}</td><td>${chip(r.tier, r.tier.toLowerCase())}</td><td>${esc(r.split)}</td>
+      <td>${esc(r.alert.region)} · ${esc(r.alert.family)}</td><td>${fmt(r.alert.gap_pct,1)}%</td><td>${esc(r.templates.join(", ") || "none")}</td><td>${r.templates.length ? pct(r.explained_share, 0) : "–"}</td></tr>`).join("")}
+  </table></div>`;
+}
+
+const EXAMPLES = [
+  ["Alert", "SELECT * FROM sop_alerts"],
+  ["Shipments vs orders by week (alert region)", "SELECT week, SUM(ordered_qty) AS ordered, SUM(shipped_qty) AS shipped\nFROM sales_orders WHERE region = (SELECT region FROM sop_alerts)\nGROUP BY week ORDER BY week DESC LIMIT 20"],
+  ["Late or held deliveries", "SELECT p.supplier, p.component, p.promised_week, d.received_week, d.qc_status\nFROM purchase_orders p JOIN supplier_deliveries d USING (po_id)\nWHERE d.received_week > p.promised_week OR d.qc_status != 'accepted'\nORDER BY d.received_week DESC LIMIT 30"],
+  ["Line hours", "SELECT week, line, hours_available, hours_nominal FROM line_status WHERE week >= 92 ORDER BY week, line"],
+  ["Master data changes", "SELECT * FROM master_data_history WHERE changed_by != 'initial_load'"],
+  ["Try to read the answer (blocked)", "SELECT * FROM answer_key"],
+];
+
+async function viewCase(id) {
+  const c = await api(`/api/cases/${id}`);
+  const a = c.alert, ak = c.answer_key;
+  const s = await api(`/api/cases/${id}/series?region=${a.region}&family=${a.family}`);
+  const teal = css("--teal"), grey = css("--grey"), amber = css("--amber");
+  const band = [{x0: 100, x1: 103.6, label: "analysis cycle"}];
+  const starts = ak.causes.map(x => ({x: x.start_week, label: `${x.template} starts`}));
+  const cyc = run => (s.cycles[run] || []).filter(r => r.cycle_week >= 40).map(r => [r.cycle_week, r.gap_pct * 100]);
+  const wk = (run, key) => (s.weekly[run] || []).filter(r => r.week >= 40).map(r => [r.week, r[key]]);
+  const cells = c.analysis_cycle_cells.filter(x => x.run === "factual");
+  const fams = ["Beverages","Snacks","HomeCare","PersonalCare"], regs = ["NORTH","SOUTH","WEST"];
+  const affected = new Set(ak.affected_cells.map(x => x.region + "/" + x.family));
+  const heatColor = g => g < -0.15 ? css("--red-tint") : g < -0.05 ? css("--amber-tint") : css("--tint");
+  const heat = `<div class="heat"><div class="h"></div>${fams.map(f=>`<div class="h">${f}</div>`).join("")}
+    ${regs.map(r => `<div class="h" style="text-align:left">${r}</div>` + fams.map(f => { const x = cells.find(y => y.region===r && y.family===f);
+      return `<div class="${window.reveal && affected.has(r+"/"+f) ? "hit" : ""}" style="background:${heatColor(x.gap_pct)}">${(x.gap_pct*100).toFixed(1)}%</div>`; }).join("")).join("")}</div>`;
+  const answer = window.reveal ? `
+    <div class="card answer"><h3>Answer key</h3>
+      ${ak.no_cause ? `<p><b>No root cause.</b> The gap is ordinary noise. A good investigator says so.</p>` : ak.causes.map(x => `
+        <div class="kv"><b>Template</b><span>${esc(x.template)} (${esc(x.category)})</span><b>Entity</b><span class="mono">${esc(x.entity)}</span>
+        <b>Starts</b><span>week ${esc(x.start_week)}</span><b>What happened</b><span>${esc(x.description)}</span>
+        <b>Parameters</b><span class="mono">${esc(JSON.stringify(x.params))}</span><b>Evidence should show in</b><span class="mono">${esc(x.evidence_tables.join(", "))}</span></div>`).join("<hr>")}
+      <div class="kv" style="margin-top:10px"><b>Gap explained by cause</b><span>${ak.no_cause ? "–" : `${fmt(ak.cause_effect_pct_points,1)} of ${fmt(ak.alert_gap_pct,1)} points (${pct(ak.explained_share,0)})`}</span>
+      <b>Red herrings</b><span>${ak.red_herrings.length ? ak.red_herrings.map(h => esc(JSON.stringify(h))).join("<br>") : "none"}</span>
+      <b>Affected cells</b><span>${ak.affected_cells.map(x => `${x.region}/${x.family} ${x.effect_pct_points}pt`).join(" · ") || "none"}</span></div>
+      <details style="margin-top:10px"><summary>Twin-run differences by table (where the evidence is)</summary>
+        ${Object.entries(c.evidence).map(([t, rows]) => `<h3 style="margin-top:12px" class="mono">${esc(t)}</h3><table><tr><th>Key</th><th>With cause</th><th>Without</th></tr>${rows.map(r => `<tr><td class="mono">${esc(r.key)}</td><td>${fmt(r.factual,1)}</td><td>${fmt(r.counterfactual,1)}</td></tr>`).join("")}</table>`).join("") || `<p class="muted">No cause, no differences.</p>`}
+      </details></div>` : `<div class="card answer"><h3>Answer key</h3><p class="muted">Hidden, as it is from the investigator. Reveal it to review the case.</p><button onclick="window.reveal=true;route()">Reveal answer key</button></div>`;
+  setTimeout(() => {
+    const out = $("#qout"), box = $("#sql");
+    const run = async () => { out.innerHTML = `<p class="muted">Running…</p>`;
+      try { const r = await api(`/api/cases/${id}/query`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({sql: box.value})});
+        out.innerHTML = `<div class="scroll"><table><tr>${r.columns.map(h=>`<th>${esc(h)}</th>`).join("")}</tr>${r.rows.map(row => `<tr>${row.map(v=>`<td class="mono">${esc(v)}</td>`).join("")}</tr>`).join("")}</table></div>${r.truncated ? `<p class="muted">Truncated at 200 rows.</p>` : ""}`;
+      } catch (e) { out.innerHTML = `<p class="chip fail">${esc(e.message)}</p>`; } };
+    $("#runq").onclick = run;
+    document.querySelectorAll("[data-ex]").forEach(b => b.onclick = () => { box.value = EXAMPLES[+b.dataset.ex][1]; run(); });
+  });
+  return `<p><a href="#cases">← Cases</a></p>
+  <div class="row"><h2 class="mono">${esc(id)}</h2>${chip(c.manifest.tier, c.manifest.tier.toLowerCase())}${chip(c.manifest.split, "neutral")}<span class="muted">seed ${c.manifest.seed} · sim ${esc(c.manifest.sim_version)}</span></div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card alert"><h3>The alert (all the investigator is told)</h3>
+      <p style="font-size:16px;margin:0 0 6px"><b>${esc(a.region)} · ${esc(a.family)}</b>: shipments ${fmt(a.gap_pct,1)}% against the sales plan in weeks ${a.weeks[0]}–${a.weeks[1]}.</p>
+      <div class="kv"><b>Plan</b><span>${fmt(a.plan_units)} units</span><b>Shipped</b><span>${fmt(a.shipped_units)} units</span><b>Revenue gap</b><span>${fmt(a.revenue_gap)}</span><b>Unusualness</b><span>z = ${a.z_score}</span></div>
+      <h3 style="margin-top:14px">Analysis-cycle gap by region and family</h3>${heat}
+      <p class="muted" style="margin-top:6px">${window.reveal ? "Outlined cells are the ones the root cause moved by 3 points or more." : ""}</p></div>
+    ${answer}
+  </div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Shipments vs plan for ${esc(a.region)} · ${esc(a.family)}, by S&amp;OP cycle (%)</h3>
+      ${lineChart({series: [{name: "with root cause (what happened)", points: cyc("factual"), color: teal}, ...(window.reveal ? [{name: "without root cause (counterfactual)", points: cyc("counterfactual"), color: grey, dash: "5 4"}] : [])], bands: band, markers: window.reveal ? starts : [], yFmt: v => v.toFixed(0) + "%", zeroLine: true, xLabel: "S&OP cycle start week (each cycle is 4 weeks)"})}</div>
+    <div class="card"><h3>${esc(a.region)}: weekly orders and shipments (all families)</h3>
+      ${lineChart({series: [{name: "orders", points: wk("factual","orders"), color: amber, width: 1.5}, {name: "shipped", points: wk("factual","shipped"), color: teal}, ...(window.reveal ? [{name: "shipped without cause", points: wk("counterfactual","shipped"), color: grey, dash: "5 4"}] : [])], bands: band, markers: window.reveal ? starts : []})}</div>
+    <div class="card"><h3>${esc(a.region)}: DC inventory (units)</h3>
+      ${lineChart({series: [{name: "inventory", points: wk("factual","inventory"), color: teal}, ...(window.reveal ? [{name: "without cause", points: wk("counterfactual","inventory"), color: grey, dash: "5 4"}] : [])], bands: band, markers: window.reveal ? starts : []})}</div>
+    <div class="card"><h3>Documents the investigator can read (${c.documents.length})</h3><div style="max-height:330px;overflow:auto">
+      ${c.documents.map(d => `<div class="doc"><div class="row"><b>${esc(d.subject)}</b>${chip(d.doc_type, "neutral")}<span class="muted">week ${d.week} · ${esc(d.author)}</span></div><div>${esc(d.body)}</div></div>`).join("")}</div></div>
+  </div>
+  <div class="card" style="margin-top:16px"><h3>Explore the observed data, through the investigator's own read-only tool</h3>
+    <p class="muted">${Object.keys(c.tables).length} tables: ${Object.entries(c.tables).map(([t, v]) => `<span class="mono" title="${esc(v.columns.join(', '))}">${esc(t)} (${fmt(v.rows)})</span>`).join(" · ")}</p>
+    <div class="row" style="margin:8px 0">${EXAMPLES.map((e, i) => `<button class="ghost" data-ex="${i}">${esc(e[0])}</button>`).join("")}</div>
+    <textarea id="sql">${esc(EXAMPLES[1][1])}</textarea>
+    <div class="row" style="margin-top:8px"><button id="runq">Run query</button><span class="muted">Read-only. ATTACH, writes and PRAGMA are refused, and the answer key isn't in this database.</span></div>
+    <div id="qout" style="margin-top:10px"></div></div>`;
+}
+
+async function viewCompany() {
+  const c = await api("/api/company");
+  const p = c.plausibility;
+  const id = window.companyCase || c.no_cause_cases[0];
+  let charts = `<p class="empty">No no-cause cases built yet.</p>`;
+  if (id) {
+    const regs = ["NORTH","SOUTH","WEST"], cols = [css("--teal"), css("--amber"), css("--red")];
+    const series = await Promise.all(regs.map(r => api(`/api/cases/${id}/series?region=${r}`)));
+    const fill = series.map((s, i) => ({name: regs[i], color: cols[i], points: s.weekly.factual.map(w => [w.week, w.orders ? w.shipped / w.orders * 100 : 100])}));
+    const cover = series.map((s, i) => ({name: regs[i], color: cols[i], points: s.weekly.factual.map(w => [w.week, w.shipped ? w.inventory / w.shipped : 0])}));
+    const orders = series.map((s, i) => ({name: regs[i], color: cols[i], points: s.weekly.factual.map(w => [w.week, w.orders])}));
+    charts = `<div class="grid g2" style="margin-top:16px">
+      <div class="card"><h3>Weekly orders by region</h3>${lineChart({series: orders})}</div>
+      <div class="card"><h3>Weekly fill rate by region (%)</h3>${lineChart({series: fill, yFmt: v => v.toFixed(0) + "%"})}</div>
+      <div class="card"><h3>DC inventory cover (weeks of shipments)</h3>${lineChart({series: cover, yFmt: v => v.toFixed(1)})}</div>
+    </div>`;
+  }
+  setTimeout(() => { const s = $("#ccase"); if (s) s.onchange = () => { window.companyCase = s.value; route(); }; });
+  const rows = p ? Object.entries(p.detail.bands).map(([k, [lo, hi]]) => {
+    const vals = p.detail.cases.map(x => x[k]); const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+    const out = p.detail.out_of_band.filter(o => o.metric === k).length;
+    return `<tr><td><b>${esc(k.replaceAll("_", " "))}</b></td><td>${fmt(lo,3)} – ${fmt(hi,3)}</td><td>${fmt(Math.min(...vals),3)} – ${fmt(Math.max(...vals),3)}</td><td>${fmt(mean,3)}</td><td>${out ? chip(out + " out of band", "warn") : chip("in band", "pass")}</td></tr>`; }).join("") : "";
+  return `<h2>The simulated company without any root cause</h2>
+  <p class="sub">Is the baseline business believable? These are the no-cause cases: only demand noise, background machine stoppages, occasional late deliveries, communicated promotions and their after-dip. Compare against your experience of a real S&amp;OP process.</p>
+  <div class="card"><h3>Plausibility bands (second simulated year)</h3>${p ? `<div class="scroll"><table><tr><th>Metric</th><th>Band</th><th>Range across no-cause cases</th><th>Mean</th><th></th></tr>${rows}</table></div>` : `<p class="empty">Run the checks first.</p>`}</div>
+  <div class="row" style="margin-top:16px"><b>No-cause case:</b><select id="ccase">${c.no_cause_cases.map(x => `<option ${x===id?"selected":""}>${esc(x)}</option>`).join("")}</select></div>
+  ${charts}`;
+}
+
+async function viewOps() {
+  const [chk, runs, llm] = await Promise.all([api("/api/ops/checks"), api("/api/ops/runs"), api("/api/ops/llm")]);
+  return `<h2>Agent Ops</h2>
+  <p class="sub">Everything the lab has run, checked and spent so far. Phase 1 has no agent yet, so this covers the simulator's validation, the build runs and every LLM call (capability probes and document rewrites). Later phases add traces, eval scores and online monitoring here.</p>
+  <div class="card"><h3>Validation checks <span class="muted mono" style="font-weight:400">${esc(chk.run_id || "")}</span></h3>
+    ${chk.checks.map(c => `<details style="border-top:1px solid var(--rule);padding:8px 0"><summary style="color:inherit;font-weight:500">${chip(c.status)} <b>${esc(c.name)}</b>: <span class="muted">${esc(c.summary)}</span></summary><pre>${esc(JSON.stringify(c.detail, null, 2))}</pre></details>`).join("") || `<p class="empty">No checks yet.</p>`}
+    <h3 style="margin-top:14px">Check history</h3><table><tr><th>Run</th><th>At</th><th>Pass</th><th>Warn</th><th>Fail</th></tr>${chk.history.map(h => `<tr><td class="mono">${esc(h.run_id)}</td><td>${esc(h.at)}</td><td>${h.pass}</td><td>${h.warn}</td><td>${h.fail}</td></tr>`).join("")}</table></div>
+  <div class="card" style="margin-top:16px"><h3>LLM usage by provider</h3>
+    ${llm.summary.length ? `<table><tr><th>Provider</th><th>Models</th><th>Calls</th><th>Errors</th><th>p50 latency</th><th>p95 latency</th><th>Tokens in / out</th><th>Cost (USD)</th></tr>${llm.summary.map(s => `<tr><td><b>${esc(s.provider)}</b></td><td class="mono">${esc(s.models.join(", "))}</td><td>${s.calls}</td><td>${s.errors}</td><td>${s.p50_latency_s}s</td><td>${s.p95_latency_s}s</td><td>${fmt(s.prompt_tokens)} / ${fmt(s.completion_tokens)}</td><td>${s.cost_usd.toFixed(4)}</td></tr>`).join("")}</table>` : `<p class="empty">No LLM calls yet. Run <span class="mono">python -m src.sop.cli llm-probe</span>.</p>`}
+    <h3 style="margin-top:14px">Recent calls</h3><div class="scroll" style="max-height:360px;overflow:auto"><table><tr><th>At</th><th>Provider</th><th>Purpose</th><th>Latency</th><th>Tokens</th><th>Reasoning</th><th>Cost</th><th>OK</th><th>Response</th></tr>
+    ${llm.calls.map(c => `<tr><td class="mono">${esc(c.at.slice(5,19))}</td><td>${esc(c.provider)}<div class="muted mono">${esc(c.model)}</div></td><td>${esc(c.purpose)}</td><td>${fmt(c.latency_s,1)}s</td><td>${fmt(c.prompt_tokens)} / ${fmt(c.completion_tokens)}</td><td>${fmt(c.reasoning_tokens)}</td><td>${c.cost_usd == null ? "–" : c.cost_usd.toFixed(5)}</td><td>${c.ok ? chip("ok","pass") : chip("error","fail")}</td><td class="muted" style="max-width:320px">${esc((c.error || c.response_preview || "").slice(0,160))}</td></tr>`).join("")}</table></div></div>
+  <div class="card" style="margin-top:16px"><h3>Runs</h3><div class="scroll"><table><tr><th>Run</th><th>Kind</th><th>Started</th><th>Status</th><th>Sim</th><th>Commit</th><th>Summary</th></tr>
+    ${runs.map(r => `<tr><td class="mono">${esc(r.run_id)}</td><td>${esc(r.kind)}</td><td>${esc((r.started_at||"").slice(0,19))}</td><td>${chip(r.status, r.status === "ok" ? "pass" : r.status === "running" ? "neutral" : r.status === "warn" ? "warn" : "fail")}</td><td>${esc(r.sim_version)}</td><td class="mono">${esc(r.git_commit)}</td><td class="mono muted">${esc(JSON.stringify(r.summary))}</td></tr>`).join("")}</table></div></div>`;
+}
+
+async function route() {
+  const h = location.hash.slice(1) || "overview";
+  const [name, arg] = h.split("/");
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + (name === "case" ? "cases" : name)));
+  const app = $("#app");
+  try {
+    if (name !== "case") window.reveal = false;
+    app.innerHTML = name === "cases" ? await viewCases() : name === "case" ? await viewCase(arg) : name === "company" ? await viewCompany() : name === "ops" ? await viewOps() : await viewOverview();
+  } catch (e) { app.innerHTML = `<p class="chip fail">${esc(e.message)}</p>`; }
+}
+window.addEventListener("hashchange", () => { window.reveal = false; route(); });
+api("/api/overview").then(o => $("#meta").textContent = `sim ${o.sim_version} · ${o.git || "no git"}`).catch(() => {});
+route();
+</script>
+</body>
+</html>

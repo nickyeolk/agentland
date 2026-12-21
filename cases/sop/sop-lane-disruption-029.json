@@ -1,0 +1,22 @@
+{
+  "case_id": "sop-lane-disruption-029",
+  "seed": 1777499814,
+  "tier": "T1",
+  "split": "held_out",
+  "interventions": [
+    {
+      "template": "lane_disruption",
+      "params": {
+        "plant": 0,
+        "region": 2,
+        "start_week": 97,
+        "duration_weeks": 3,
+        "extra_weeks": 3
+      }
+    }
+  ],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0"
+}

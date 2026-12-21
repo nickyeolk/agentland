@@ -1,0 +1,21 @@
+{
+  "case_id": "sop-labour-shortage-026",
+  "seed": 2141205390,
+  "tier": "T1",
+  "split": "held_out",
+  "interventions": [
+    {
+      "template": "labour_shortage",
+      "params": {
+        "plant": 0,
+        "start_week": 99,
+        "duration_weeks": 3,
+        "staffing": 0.6
+      }
+    }
+  ],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0"
+}

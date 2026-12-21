@@ -1,0 +1,11 @@
+{
+  "case_id": "sop-no-cause-039",
+  "seed": 354099560,
+  "tier": "T0",
+  "split": "dev",
+  "interventions": [],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0"
+}

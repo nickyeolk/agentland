@@ -1,0 +1,23 @@
+{
+  "case_id": "sop-lost-customer-012",
+  "seed": 416687753,
+  "tier": "T3",
+  "split": "test",
+  "interventions": [
+    {
+      "template": "lost_customer",
+      "params": {
+        "customer": 20,
+        "start_week": 96,
+        "remaining_share": 0.2
+      }
+    }
+  ],
+  "red_herrings": [
+    "minor_downtime",
+    "late_delivery"
+  ],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0"
+}

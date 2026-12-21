@@ -1,0 +1,22 @@
+{
+  "case_id": "sop-promo-pull-forward-007",
+  "seed": 786020535,
+  "tier": "T2",
+  "split": "dev",
+  "interventions": [
+    {
+      "template": "promo_pull_forward",
+      "params": {
+        "family": 3,
+        "region": 0,
+        "start_week": 94,
+        "uplift": 0.7,
+        "dip": 0.35
+      }
+    }
+  ],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0"
+}
