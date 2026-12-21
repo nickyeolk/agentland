@@ -31,12 +31,17 @@ reg = Registry()
 
 PHASES = [
     {"phase": 0, "name": "Foundations", "status": "partial",
-     "note": "LiteLLM gateway, approvals and DeepEval wiring exist on the support domain; trace store not chosen yet."},
+     "note": "LiteLLM gateway, approvals and DeepEval on the support domain. The lab traces with OpenTelemetry into "
+             "its own store; Langfuse or MLflow would be an exporter change."},
     {"phase": 1, "name": "Simulator", "status": "done",
      "note": "Simulated company, 9 active cause templates, twin runs, observation layer, case set, validation checks."},
-    {"phase": 2, "name": "Baseline and golden set", "status": "next", "note": "Pipeline variant, scoring harness, CI gate."},
-    {"phase": 3, "name": "Agent", "status": "planned", "note": "Tool-loop agent on the local Qwen model, trajectory evals."},
-    {"phase": 4, "name": "Improve", "status": "planned", "note": "Error analysis, judge calibration, model benchmark."},
+    {"phase": 2, "name": "Baseline and golden set", "status": "done",
+     "note": "Output contract, scoring harness, pipeline variant P, OpenTelemetry traces, CI regression gate."},
+    {"phase": 3, "name": "Agent", "status": "done",
+     "note": "Tool-loop agent A and pipeline-with-critic P+C on Qwen and Sonnet; trajectory metrics, budgets, "
+             "consistency runs, leaderboard."},
+    {"phase": 4, "name": "Improve", "status": "next", "note": "Harder cases, error analysis, judge calibration, "
+                                                              "model benchmark."},
     {"phase": 5, "name": "Remediation", "status": "planned", "note": "Action menu, approvals, next-cycle scoring."},
     {"phase": 6, "name": "Operate", "status": "planned", "note": "Simulator as live traffic: online evals, drift, canary."},
     {"phase": 7, "name": "Extend", "status": "planned", "note": "Closed loop over cycles; close and FP&A cases."},
@@ -189,7 +194,7 @@ def ops_runs(limit: int = 50):
     rows = reg.query("SELECT * FROM runs ORDER BY started_at DESC LIMIT ?", (limit,))
     for r in rows:
         r["params"] = json.loads(r["params"] or "{}")
-        r["summary"] = json.loads(r["summary"] or "{}")
+        r["summary"] = _clean(json.loads(r["summary"] or "{}"))
     return rows
 
 
@@ -231,3 +236,91 @@ def ops_llm(limit: int = 200):
         p["cost_usd"] = round(p["cost_usd"], 5)
         summary.append(p)
     return {"summary": summary, "calls": calls}
+
+
+# -- phases 2-3: evaluations and traces -------------------------------------------------------------
+
+
+def _clean(o):
+    """Summaries written before the scorer stopped emitting NaN still hold it; JSON can't carry NaN."""
+    if isinstance(o, float) and o != o:
+        return None
+    if isinstance(o, dict):
+        return {k: _clean(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [_clean(v) for v in o]
+    return o
+
+
+def _eval_runs() -> list[dict]:
+    rows = reg.query("SELECT run_id, started_at, finished_at, status, git_commit, params, summary FROM runs "
+                     "WHERE kind='eval' ORDER BY started_at DESC")
+    for r in rows:
+        r["params"] = json.loads(r["params"] or "{}")
+        r["summary"] = _clean(json.loads(r["summary"] or "{}"))
+    return rows
+
+
+@app.get("/api/evals")
+def evals():
+    """Every eval run, and a leaderboard: the latest run of each variant and model on the full case set
+    (runs on one split, one tier or chosen cases, such as consistency runs, are listed but not ranked)."""
+    runs = _eval_runs()
+    board: dict[tuple, dict] = {}
+    for r in runs:
+        p, sm = r["params"], r["summary"]
+        full_set = not p.get("ids") and p.get("split") in (None, "", "all") and not p.get("tier")
+        if r["status"] != "ok" or p.get("label") == "smoke" or not full_set or not sm.get("overall"):
+            continue
+        board.setdefault((p.get("variant"), p.get("model")), r)  # runs are newest first: keep the latest
+    lite = [{"run_id": r["run_id"], "started_at": r["started_at"], "status": r["status"], "params": r["params"],
+             "overall": (r["summary"] or {}).get("overall"), "consistency": (r["summary"] or {}).get("consistency")}
+            for r in runs]
+    return {"leaderboard": sorted(board.values(), key=lambda r: (-(r["summary"]["overall"]["accuracy"]),
+                                                                  r["summary"]["overall"]["cost_per_case"])),
+            "runs": lite}
+
+
+@app.get("/api/evals/{run_id}")
+def eval_run(run_id: str):
+    run = reg.query("SELECT * FROM runs WHERE run_id=? AND kind='eval'", (run_id,))
+    if not run:
+        raise HTTPException(404, "unknown run")
+    r = run[0]
+    r["params"] = json.loads(r["params"] or "{}")
+    r["summary"] = _clean(json.loads(r["summary"] or "{}"))
+    rows = reg.query("SELECT case_id, rep, split, tier, category, template, trace_id, correct, partial, score, diagnosis, "
+                     "steps, llm_calls, prompt_tokens, completion_tokens, cost_usd, latency_s, stop_reason, error, judge "
+                     "FROM results WHERE run_id=? ORDER BY case_id, rep", (run_id,))
+    for x in rows:
+        for k in ("score", "diagnosis", "judge"):
+            x[k] = json.loads(x[k]) if x[k] else None
+    return {"run": r, "results": rows}
+
+
+@app.get("/api/cases/{case_id}/results")
+def case_results(case_id: str):
+    rows = reg.query("SELECT r.run_id, r.rep, r.variant, r.model, r.trace_id, r.correct, r.partial, r.steps, r.cost_usd, "
+                     "r.latency_s, r.diagnosis, r.stop_reason FROM results r JOIN runs u ON u.run_id=r.run_id "
+                     "WHERE r.case_id=? ORDER BY u.started_at DESC LIMIT 40", (case_id,))
+    for x in rows:
+        x["diagnosis"] = json.loads(x["diagnosis"]) if x["diagnosis"] else None
+    return rows
+
+
+@app.get("/api/traces/{trace_id}")
+def trace_detail(trace_id: str):
+    spans = reg.query("SELECT span_id, parent_id, name, kind, start_ns, end_ns, duration_ms, status, attributes "
+                      "FROM spans WHERE trace_id=? ORDER BY start_ns", (trace_id,))
+    if not spans:
+        raise HTTPException(404, "unknown trace")
+    for sp in spans:
+        sp["attributes"] = json.loads(sp["attributes"] or "{}")
+    result = reg.query("SELECT run_id, case_id, rep, variant, model, correct, partial, score, diagnosis, judge "
+                       "FROM results WHERE trace_id=?", (trace_id,))
+    res = result[0] if result else None
+    if res:
+        for k in ("score", "diagnosis", "judge"):
+            res[k] = json.loads(res[k]) if res[k] else None
+        res["answer_key"] = _internal(res["case_id"], "answer_key")
+    return {"trace_id": trace_id, "spans": spans, "result": res}

@@ -7,6 +7,13 @@
     python -m src.sop.cli llm-probe     # test chat, tool calling and structured output on each provider
     python -m src.sop.cli all           # generate + build + check
     python -m src.sop.cli serve         # lab web app on http://127.0.0.1:8100
+
+Phases 2 and 3 (evaluation):
+    python -m src.sop.cli eval --variant P                       # fixed variance tree, no LLM
+    python -m src.sop.cli eval --variant A --model qwen --split dev --k 3
+    python -m src.sop.cli eval --variant P+C --model sonnet --judge
+    python -m src.sop.cli gate          # CI regression gate: P on every case against evals/sop/gate_baseline.json
+    python -m src.sop.cli gate --update # accept the current results as the new baseline
 """
 
 from __future__ import annotations
@@ -15,6 +22,7 @@ import argparse
 import json
 import sys
 import time
+from pathlib import Path
 
 from sim.cases import Manifest, build_case, generate_manifests
 from src.sop import CASES_DATA_DIR, DATA_DIR, MANIFEST_DIR
@@ -71,7 +79,9 @@ def cmd_check(reg: Registry, args) -> int:
 
     run = reg.start_run("check")
     cache = DATA_DIR / "doc_cache"
-    rewriter = DocumentRewriter(None, cache, model=LOCAL_MODEL) if cache.exists() else None
+    # rebuild the way the cases were last built: with the cached rewrites only if that build used them
+    built_with_rewrites = reg.query("SELECT MAX(documents_rewritten) AS r FROM cases")[0]["r"]
+    rewriter = DocumentRewriter(None, cache, model=LOCAL_MODEL) if built_with_rewrites and cache.exists() else None
     results = run_all(reg, run, _manifests(), rewriter=rewriter)
     failed = [r["name"] for r in results if r["status"] == "fail"]
     for r in results:
@@ -130,6 +140,80 @@ def cmd_llm_probe(reg: Registry, args) -> int:
     return 0
 
 
+def cmd_eval(reg: Registry, args) -> int:
+    from src.sop.evaluate import run_eval
+
+    budget = {"max_steps": args.max_steps, "max_cost_usd": args.max_cost}
+    print(f"eval: variant={args.variant} model={args.model} split={args.split or 'all'} k={args.k}")
+    s = run_eval(reg, variant=args.variant, model=args.model, split=args.split, tier=args.tier,
+                 ids=args.ids.split(",") if args.ids else None, k=args.k, workers=args.workers, budget=budget,
+                 with_judge=args.judge, label=args.label)
+    o = s["overall"]
+    print(f"run {s['run_id']}: accuracy {o['accuracy']:.1%} {o['accuracy_ci']} partial {o['partial']:.2f} "
+          f"cost/case ${o['cost_per_case']:.4f} latency {o['latency_s']}s steps {o['steps']}")
+    for sp, v in s["by_split"].items():
+        print(f"  {sp:9s} n={v['n']:3d} accuracy {v['accuracy']:.1%}")
+    if s.get("consistency"):
+        print(f"  consistency: {s['consistency']}")
+    return 0
+
+
+GATE_BASELINE = Path(__file__).resolve().parents[2] / "evals" / "sop" / "gate_baseline.json"
+
+
+def cmd_gate(reg: Registry, args) -> int:
+    """Deterministic regression gate (E2): variant P without an LLM, every case, compared case by case."""
+    from src.sop.evaluate import gate_compare, results_for, run_eval
+
+    s = run_eval(reg, variant="P", model="none", workers=4, label="gate", progress=lambda m: None)
+    now = {r["case_id"]: bool(r["correct"]) for r in results_for(reg, s["run_id"])}
+    if args.update or not GATE_BASELINE.exists():
+        GATE_BASELINE.parent.mkdir(parents=True, exist_ok=True)
+        GATE_BASELINE.write_text(json.dumps({"variant": "P", "accuracy": s["overall"]["accuracy"],
+                                             "cases": dict(sorted(now.items()))}, indent=2) + "\n", encoding="utf-8")
+        print(f"gate baseline written: accuracy {s['overall']['accuracy']:.1%} on {len(now)} cases")
+        return 0
+    base = json.loads(GATE_BASELINE.read_text(encoding="utf-8"))
+    cmp = gate_compare(base["cases"], now)
+    regressed, fixed, missing = cmp["regressed"], cmp["fixed"], cmp["missing"]
+    reg.record_check(s["run_id"], "regression_gate", "FAIL" if regressed or missing else "PASS",
+                     f"{len(regressed)} regressed, {len(fixed)} newly correct, {len(missing)} missing",
+                     {"regressed": regressed, "fixed": fixed, "missing": missing})
+    print(f"gate: accuracy {s['overall']['accuracy']:.1%} (baseline {base['accuracy']:.1%}); "
+          f"{len(regressed)} regressed, {len(fixed)} newly correct, {len(missing)} missing")
+    for c in regressed:
+        print(f"  REGRESSED {c}")
+    return 1 if regressed or missing else 0
+
+
+def cmd_rejudge(reg: Registry, args) -> int:
+    from src.sop.evaluate import rejudge
+
+    for run_id in args.run_ids.split(","):
+        r = rejudge(reg, run_id, args.judge_model)
+        print(f"{r['run_id']}: {r['graded']} graded by {r['judge']}: {r['scores']}")
+    return 0
+
+
+def cmd_summarise(reg: Registry, args) -> int:
+    from src.sop.evaluate import refinalise
+
+    for run_id in args.run_ids.split(","):
+        o = refinalise(reg, run_id)["overall"]
+        print(f"{run_id}: n={o['n']} accuracy {o['accuracy']:.1%} errors {o['errors']}")
+    return 0
+
+
+def cmd_retry_errors(reg: Registry, args) -> int:
+    from src.sop.evaluate import retry_errors
+
+    s = retry_errors(reg, args.run_id, workers=args.workers)
+    o = s["overall"]
+    print(f"{args.run_id}: retried {len(s['retried_after_error'])} cases; accuracy now {o['accuracy']:.1%}, "
+          f"errors {o['errors']}")
+    return 0
+
+
 def cmd_serve(reg: Registry, args) -> None:
     import uvicorn
 
@@ -152,6 +236,28 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--no-cause", type=int, default=6)
     a.add_argument("--rewrite-docs", type=int, default=0)
     a.add_argument("--provider", default="local")
+    e = sub.add_parser("eval")
+    e.add_argument("--variant", choices=["P", "P+C", "A"], required=True)
+    e.add_argument("--model", default="none", help="none | qwen | qwen-fast | sonnet | haiku")
+    e.add_argument("--split", help="dev, test, held_out or a comma list (default: all)")
+    e.add_argument("--tier")
+    e.add_argument("--ids", help="comma-separated case ids")
+    e.add_argument("--k", type=int, default=1, help="repetitions per case (consistency)")
+    e.add_argument("--workers", type=int, default=6)
+    e.add_argument("--max-steps", type=int, default=25)
+    e.add_argument("--max-cost", type=float, default=0.60, help="USD per case")
+    e.add_argument("--judge", action="store_true", help="grade narratives with the LLM judge")
+    e.add_argument("--label")
+    rj = sub.add_parser("rejudge", help="grade existing eval runs with another judge model")
+    rj.add_argument("run_ids", help="comma-separated eval run ids")
+    rj.add_argument("--judge-model", default="gpt")
+    sm = sub.add_parser("summarise", help="rebuild eval run summaries from stored results")
+    sm.add_argument("run_ids", help="comma-separated eval run ids")
+    rt = sub.add_parser("retry-errors", help="re-run, in place, the cases of a run that ended in an error")
+    rt.add_argument("run_id")
+    rt.add_argument("--workers", type=int, default=6)
+    gt = sub.add_parser("gate")
+    gt.add_argument("--update", action="store_true")
     s = sub.add_parser("serve")
     s.add_argument("--port", type=int, default=8100)
     args = p.parse_args(argv)
@@ -169,6 +275,16 @@ def main(argv: list[str] | None = None) -> int:
         cmd_generate(reg, args)
         cmd_build(reg, args)
         return cmd_check(reg, args)
+    elif args.cmd == "eval":
+        return cmd_eval(reg, args)
+    elif args.cmd == "rejudge":
+        return cmd_rejudge(reg, args)
+    elif args.cmd == "summarise":
+        return cmd_summarise(reg, args)
+    elif args.cmd == "retry-errors":
+        return cmd_retry_errors(reg, args)
+    elif args.cmd == "gate":
+        return cmd_gate(reg, args)
     elif args.cmd == "serve":
         cmd_serve(reg, args)
     return 0

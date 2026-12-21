@@ -20,6 +20,18 @@ such.
 | 011 | Validation checks and plausibility bands | Accepted |
 | 012 | Cause catalogue, tiers and splits for phase 1 | Accepted |
 | 013 | Manifests in git, generated data outside it | Accepted |
+| 014 | One output contract and cause vocabulary for every variant | Accepted |
+| 015 | Programmatic scoring; golden set v1 is the 42 phase-1 cases | Accepted |
+| 016 | Tracing with OpenTelemetry into the lab registry; trace store still deferred | Accepted (refines 009) |
+| 017 | Pipeline variants: a fixed variance tree (P) and the tree with a critic (P+C) | Accepted |
+| 018 | Read-only tool registry; keyword document search; no Python or web tool yet | Accepted |
+| 019 | Agent variant: a hand-written tool loop with budgets, not LangGraph | Accepted |
+| 020 | Lab model aliases; LiteLLM gateway deferred again | Accepted (amends 008) |
+| 021 | Regression gate: deterministic pipeline, case by case | Accepted |
+| 022 | LLM judge: Sonnet 5.5, uncalibrated, reported beside the programmatic score | Accepted, with a known bias |
+| 023 | Determinism check rebuilds cases the way they were built | Accepted (fixes 011) |
+| 024 | Stream responses from the local model | Accepted |
+| 025 | Fixes from the first comparison | Accepted |
 
 ---
 
@@ -298,6 +310,247 @@ measure generalisation rather than memorising the catalogue.
 **Why.** Manifests are small and reviewable, and rebuilding from them is deterministic. That's the
 `determinism` check. The rewrite cache is the one exception to "free to delete": deleting it means
 rewriting again, with new LLM calls and different text.
+
+---
+
+## ADR-014: One output contract and cause vocabulary for every variant
+
+**Date:** 2026-12-21
+
+**Decision.** Every investigator returns the same `Diagnosis` (`src/sop/contract.py`):
+`no_cause_found`, up to three ranked `causes` (category, template, entity, start week, confidence,
+explanation), cited `evidence` (SQL plus a one-line finding) and a `narrative`.
+
+- The cause vocabulary is the catalogue's template names plus `other`, with a fixed way to write each
+  entity (`SUP-B`, `C04`, `A2`, `PLT-A->WEST`, `Snacks/NORTH`, `N-C01`).
+- Every variant sees the whole vocabulary, including the two held-out templates. The vocabulary is
+  the company's list of known failure modes; "held-out" means no variant was built or tuned on those
+  cases, not that their names are secret.
+- The narrative is required and at least 40 characters (added after the first comparison: 13 of 42
+  Sonnet agent diagnoses had an empty narrative).
+
+**Why.** One schema means one scorer and like-for-like comparison. Ranked causes with confidence
+allow top-1 accuracy, top-3 recall, false-alarm rate and calibration checks.
+
+**Revisit when** cases have two interacting causes (tier T4): the scorer then needs precision and
+recall over the cause list.
+
+---
+
+## ADR-015: Programmatic scoring; golden set v1 is the 42 phase-1 cases
+
+**Decision.**
+- **Headline accuracy:** for a cause case, the top-ranked cause has the right template and entity;
+  for a no-cause case, the investigator says there is no cause (or claims nothing at 0.3 confidence
+  or more).
+- **Partial credit:** category 0.2 + template 0.4 + entity 0.3 + start week within 2 weeks 0.1.
+- **Entity matching:** identifiers are pulled out of free text and normalised (`supplier sup-d` →
+  `SUP-D`, `C4` → `C04`); the answer key's identifiers must all appear.
+- **Also reported:** in top 3, false-alarm rate (T0), miss rate, evidence validity (each cited query
+  runs on the observed tables and returns rows), evidence-table coverage (share of the answer key's
+  evidence tables the investigator queried), queries touching a red herring, duplicate queries.
+- **Aggregates:** overall and by split, tier and category, with 95% bootstrap intervals; pass@k and
+  pass^k when cases are repeated.
+- **Golden set v1:** the 42 phase-1 cases (17 dev, 17 test, 8 held-out), not the 100 the plan
+  suggested.
+
+**Why 42.** It is what phase 1 built and validated, and it was enough to separate the variants
+that fail (P on held-out templates, transport errors) from those that don't. Agent runs on the local model take about 6 minutes a case at 8 in parallel, so
+every 40 extra cases is about 30 minutes per variant. The cost is wide intervals (a 95% range of
+roughly ±10 points at 90% accuracy), so small differences between variants are not meaningful yet.
+
+**Weaknesses, known.** Evidence validity only checks that a cited query returns rows, not that the
+rows support the finding (that needs the judge or a person). Timing tolerance is generous.
+
+**Revisit when** phase 4 adds harder cases: the first comparison shows the set is too easy for the
+better variants (see `docs/sop_results.md`).
+
+---
+
+## ADR-016: Tracing with OpenTelemetry into the lab registry; trace store still deferred
+
+**Date:** 2026-12-21
+
+**Decision.** Investigators are instrumented with the standard OpenTelemetry API. One root span per
+investigation (case, variant, model, prompt version, sim version, eval run) has children for every
+LLM call (`llm.*`: tokens, cost, latency, output, tool calls), tool call (`tool.*`: SQL, rows,
+errors, access denials), pipeline analysis (`analysis.*`) and critic verdict. A small exporter writes
+finished spans to the `spans` table in `lab.sqlite`, and the lab web app shows them as a trace next
+to the answer key.
+
+**Why not Langfuse or MLflow now.** Both need extra services (Langfuse: Postgres, ClickHouse and
+Redis; MLflow: a tracking server for the UI) and neither shows a trace next to the simulator's
+answer key, which is the most useful view in this lab. OpenTelemetry keeps the door open: both
+accept OTLP, so adding either is a second exporter, not a change to the investigators. Attribute
+names follow the OpenTelemetry `gen_ai.*` conventions where they exist.
+
+**Revisit when** traces are needed outside this machine, by several people, or in volume (phase 6
+online monitoring). Then add an OTLP exporter to Langfuse (better for annotation queues and human
+labelling in phase 4) or MLflow.
+
+---
+
+## ADR-017: Pipeline variants: a fixed variance tree (P) and the tree with a critic (P+C)
+
+**Decision.**
+- `src/sop/investigators/analyses.py` is a library of 13 standard S&OP analyses (gap split into
+  demand and supply, forecast revisions, order pattern, customer mix, DC inventory, transfer transit
+  times, production against plan, line hours, component cover, supplier on-time delivery, quality
+  holds, master-data changes, documents). Each is fixed SQL through the same read-only tool the
+  agent uses.
+- **P** (level 1–2): split the gap; if demand-led, run the three demand analyses, else the five
+  supply analyses; apply hand-written rules; one optional LLM call writes the narrative.
+- P's rules were written and tuned on the **dev split only**, and only for templates that appear
+  there. It has no rule for labour shortage or lane disruption, and no transit-time analysis in its
+  tree, as a real variance tree would lack rules for failure modes nobody has met yet. With no rule
+  firing on a supply gap it reports `other` at low confidence.
+- **P+C** (level 3, evaluator-optimizer): an LLM critic sees the alert, P's analysis results and
+  P's diagnosis. It can ask once for up to two more analyses from the library, then accepts or
+  revises. Output is JSON constrained by `response_format: json_schema`.
+
+**Why.** It makes the exploration doc's complexity table concrete with three points on it, and tests
+the plan's central question: where does autonomy pay for itself?
+
+---
+
+## ADR-018: Read-only tool registry; keyword document search; no Python or web tool yet
+
+**Decision.** `src/sop/investigators/tools.py` declares every tool with a permission level. All are
+`read`: `query_observed` (SQL through `ObservedDB`, 60 rows shown to the model, a hint to aggregate
+when cut), `search_documents` (term-overlap ranking) and the terminal `submit_diagnosis`. Every call
+is an audit span, and every SQL statement is kept for trajectory scoring. A tool call with a
+misnamed argument key is tolerated (Qwen once sent `query_observed: ...` instead of `sql: ...`).
+
+**Not built yet, and why.**
+- `run_python`: SQL aggregates covered every analysis the agents attempted. A sandbox (no network,
+  CPU and time limits) is real work; it comes when cases need statistics SQLite can't do.
+- `web_search` (replayed news): news items already sit in `documents`.
+- Vector search (pgvector): each case has 6–8 documents; keyword ranking is enough.
+
+**Revisit when** the document corpus grows (phase 6 continuous traffic) or cases need modelling.
+
+---
+
+## ADR-019: Agent variant: a hand-written tool loop with budgets, not LangGraph
+
+**Decision.** `src/sop/investigators/agent.py` is a plain loop over the OpenAI-compatible chat API:
+the model calls tools until it calls `submit_diagnosis`.
+- **Budget per case:** 25 tool calls, 400k prompt tokens, $0.60, 15 minutes. When one is reached the
+  model gets one more turn with only `submit_diagnosis` available.
+- **No forced `tool_choice`:** Claude Sonnet 5.5 rejects forced tool choice, so the loop nudges
+  instead (at most twice) and accepts a JSON diagnosis written as text.
+- An invalid submission gets the validation error back and may resubmit.
+- Provider reasoning details (OpenRouter `reasoning_details`) are passed back with each assistant
+  turn; Qwen runs with thinking on.
+- **Prompt v2** (`PROMPT_VERSION`): company description, table list, a generic investigation method
+  (size the gap, follow the chain upstream, compare with normal weeks and peers, rule out events too
+  small to matter, name the most upstream provable cause), the catalogue, and the rules. It contains
+  no template-specific rules and was written before looking at any test or held-out case.
+
+**Why not LangGraph.** The loop is about 100 lines; LangGraph would add a graph abstraction and
+checkpointing that a single read-only agent doesn't use, and its message types would sit between the
+lab and two providers with different quirks. LangGraph (or another framework) earns its place with
+sub-agents (variant A+S), human approval steps and resumable runs in phase 5.
+
+---
+
+## ADR-020: Lab model aliases; LiteLLM gateway deferred again
+
+**Decision.** Runs name a model by a lab alias (`src/sop/evaluate.py`, `MODELS`): `qwen` (local,
+thinking on), `qwen-fast` (thinking off), `sonnet` and `haiku` (OpenRouter). Every call is still
+recorded with provider, model, tokens and cost.
+
+**Why not LiteLLM yet** (ADR-008 planned it for phase 3). The aliases already give one-line model
+swaps; the OpenRouter key's weekly limit is a hard spend cap; and the whole comparison cost about $5,
+so gateway budgets and fallbacks would not have changed anything. Running the gateway adds a process
+and a config file to keep in step.
+
+**Revisit when** phase 4 benchmarks several models (the gateway's aliases, fallbacks and spend
+tracking then pay off), or when more than one person runs evals against shared keys.
+
+---
+
+## ADR-021: Regression gate: deterministic pipeline, case by case
+
+**Decision.** `python -m src.sop.cli gate` runs P without an LLM on every case and compares case by
+case with `evals/sop/gate_baseline.json` (in git). Any case that was right and is now wrong fails
+the gate (exit code 1), and the result is recorded as a check. `--update` accepts a new baseline.
+A test breaks P's supply rules on purpose and asserts the gate reports the regression.
+
+**Why.** P without an LLM is deterministic, so an exact gate has no flakiness. It guards the shared
+pieces every variant relies on: case building, analyses, the tool, the contract and the scorer.
+
+**Not gated yet.** LLM variants vary from run to run; gating them needs k repeats and a tolerance,
+which is phase 4 work (E2 for agents).
+
+---
+
+## ADR-022: LLM judge: Sonnet 5.5, uncalibrated, reported beside the programmatic score
+
+**Decision.** With `--judge`, Claude Sonnet 5.5 grades each narrative 1–5 on correctness, evidence,
+clarity and calibration, given the answer key. Judge scores are shown beside the programmatic
+accuracy and never replace it.
+
+**Known bias.** The plan (B3) says the judge should be a different model from the agent. That holds
+for the Qwen runs but not for the Sonnet runs, which Sonnet grades itself. Treat Sonnet's judge
+scores as optimistic until phase 4, which calibrates the judge against a person's labels and adds a
+judge from another family.
+
+---
+
+## ADR-023: Determinism check rebuilds cases the way they were built
+
+**Date:** 2026-12-21
+
+**Decision.** The determinism check uses the cached document rewrites only if the latest build used
+them (recorded per case in the registry).
+
+**Why.** Running `all` without `--rewrite-docs` failed the check: it rebuilt with cached rewrites and
+compared against cases built without them. Found when the case set was rebuilt on 2026-12-21.
+
+---
+
+## ADR-024: Stream responses from the local model
+
+**Date:** 2026-12-21
+
+**Decision.** The OpenAI-compatible client streams responses when the provider is configured to
+(`ProviderConfig.stream`), and the local provider is. Streamed content, reasoning, tool-call
+fragments and usage are reassembled into the same `ChatResult`, which now also carries the assistant
+turn to send back (`message`), so callers no longer rebuild it from the raw response.
+
+**Result.** The rerun had no 524s, with single calls lasting up to 124 seconds.
+
+**Why.** The first Qwen agent run lost 3 of 42 cases to HTTP 524. The local model sits behind
+Cloudflare, which ends a request when the origin sends nothing for 100 seconds. With 8 cases sharing
+the server, a long reasoning step crossed that line. Streaming sends tokens as they are made, so the
+connection never idles. The failure showed up in the traces (an `llm.agent_step` span with an error),
+not in the accuracy numbers' explanation, which is the point of tracing.
+
+**Also.** Per-case latency on the local model rose to 7 minutes at 8 in parallel (versus about 100
+seconds alone). The case budget's 15-minute limit is checked between steps, so one case ran to 20
+minutes. Run the local model at lower concurrency, or enforce the time limit inside a call, if
+latency matters.
+
+---
+
+## ADR-025: Fixes from the first comparison
+
+**Date:** 2026-12-21
+
+The first full comparison (see `docs/sop_results.md`) turned up these, each fixed and covered by a
+test:
+
+| Finding | Where it showed | Fix |
+|---|---|---|
+| 13 of 42 Sonnet agent diagnoses had an empty narrative | Judge comments; result rows | Narrative required (40+ characters) in the contract and the prompt (agent prompt v2); 0 of 42 empty afterwards |
+| The Qwen critic said "request" without naming analyses, then decided without them | Critic spans in the trace | `requests` is required in the critic schema; an empty request gets one retry listing the valid names |
+| A case with no diagnosis crashed the run's aggregation on a no-cause case | Run left in `running` state | Scorer treats a missing diagnosis as wrong, not as a false alarm; `summarise` rebuilds a run's summary from stored results |
+| Runs with one case wrote NaN into their summary, and the web app returned 500 | Evaluations tab | Bootstrap returns no interval below 2 cases; the app cleans old summaries |
+| Tool calls weren't nested under the agent step that made them | Trace view | Tool calls run inside the step's span; the trace view orders spans as a tree |
+| Sonnet judged its own agent's narratives (ADR-022) | Design review | A second judge from another family (`gpt`: OpenAI GPT-6.2 Sol) can grade any run after the fact with `rejudge`; both are shown |
+| The local model's server dropped all open connections at once (17:46 UTC) | 7 cases of the Qwen critic run errored together | `retry-errors <run>` re-runs only errored cases, in place, and lists them in the run summary. Errors are counted apart from wrong answers (`errors` in every summary) |
+| The leaderboard ranked a dev-only consistency run as a variant's result | Evaluations tab | Only full-set runs are ranked (latest per variant and model); repeated runs get their own consistency table |
 
 ---
 

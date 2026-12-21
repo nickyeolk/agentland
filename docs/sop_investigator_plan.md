@@ -1,7 +1,7 @@
 # S&OP investigator: simulation and evaluation plan
 
-**Status (2026-12-20):** phase 1 is built and validated. Decisions are in
-[decisions.md](decisions.md); run it with `python -m src.sop.cli all` and `serve`.
+**Status (2026-12-21):** phases 1-3 are built. Decisions are in [decisions.md](decisions.md); the
+first comparison of pipeline, pipeline with critic and agent is in [sop_results.md](sop_results.md).
 
 Draft outline, 2026-12-20. Companion to
 [use_case_and_agentops_exploration.md](use_case_and_agentops_exploration.md), which explains why

@@ -14,13 +14,20 @@ Production-ready multi-agent customer support system with comprehensive observab
 ## S&OP investigator lab (new)
 
 A second domain for exploring agent architectures and Agent Ops: a simulated company whose
-plan-versus-actual gaps have known root causes. Phase 1 (the simulator and case set) is built.
+plan-versus-actual gaps have known root causes. Phases 1-3 are built: the simulator and case set,
+a scoring harness with a pipeline baseline, and a tool-using agent, all traced and compared.
 
 ```bash
 python -m src.sop.cli llm-probe   # check the local Qwen model and OpenRouter (tool calling, JSON output)
 python -m src.sop.cli all         # generate manifests, build 42 cases, run the validation checks
-python -m src.sop.cli serve       # explore cases and Agent Ops records at http://127.0.0.1:8100
+python -m src.sop.cli gate        # regression gate: the deterministic pipeline on every case
+python -m src.sop.cli eval --variant A --model qwen --split dev     # run the agent on the dev cases
+python -m src.sop.cli eval --variant P+C --model sonnet --judge     # pipeline + critic, graded by the judge
+python -m src.sop.cli serve       # cases, evaluations, traces and Agent Ops at http://127.0.0.1:8100
 ```
+
+Variants: `P` (fixed variance tree), `P+C` (the tree plus an LLM critic), `A` (tool-using agent).
+Models: `none`, `qwen`, `qwen-fast`, `sonnet`, `haiku`. Results so far: [docs/sop_results.md](docs/sop_results.md).
 
 - Design: [docs/sop_investigator_plan.md](docs/sop_investigator_plan.md)
 - Decisions: [docs/decisions.md](docs/decisions.md)

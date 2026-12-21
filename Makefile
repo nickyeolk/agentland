@@ -1,4 +1,4 @@
-.PHONY: help install install-dev run test test-unit test-integration test-evaluation evaluate lint format clean sop-all sop-check sop-probe sop-serve
+.PHONY: help install install-dev run test test-unit test-integration test-evaluation evaluate lint format clean sop-all sop-check sop-probe sop-serve sop-gate sop-eval
 
 help:
 	@echo "AgentLand - Multi-Agent Customer Support System"
@@ -12,6 +12,8 @@ help:
 	@echo "  make test-integration  Run integration tests only"
 	@echo "  make sop-all           S&OP lab: generate, build and validate the case set"
 	@echo "  make sop-serve         S&OP lab web app on http://127.0.0.1:8100"
+	@echo "  make sop-gate          S&OP lab: regression gate (pipeline, no LLM, every case)"
+	@echo "  make sop-eval          S&OP lab: compare P, P+C and A on the local model"
 	@echo "  make test-evaluation   Run evaluation tests only"
 	@echo "  make evaluate          Run paid LLM-judge evals (DeepEval, real model)"
 	@echo "  make lint              Run linter (ruff)"
@@ -54,6 +56,14 @@ sop-probe:
 
 sop-serve:
 	python -m src.sop.cli serve
+
+sop-gate:
+	python -m src.sop.cli gate
+
+sop-eval:
+	python -m src.sop.cli eval --variant P --model qwen-fast
+	python -m src.sop.cli eval --variant P+C --model qwen
+	python -m src.sop.cli eval --variant A --model qwen
 
 lint:
 	ruff check src/ config/ tests/

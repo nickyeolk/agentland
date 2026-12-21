@@ -40,6 +40,9 @@ class ProviderConfig:
     api_key: str
     headers: dict[str, str] = field(default_factory=dict)
     extra_body: dict[str, Any] = field(default_factory=dict)
+    # Stream responses. The local model sits behind Cloudflare, which ends a request with error 524
+    # when the origin sends nothing for 100 seconds; streaming keeps bytes flowing (ADR-024).
+    stream: bool = False
 
 
 def _env(env: dict, *names: str) -> str | None:
@@ -62,6 +65,7 @@ def load_providers(env_file: Path | None = None) -> dict[str, ProviderConfig]:
             model=_env(env, "LLM_LOCAL_MODEL") or LOCAL_MODEL,
             api_key="not-used",  # access is controlled by the Cloudflare Access headers
             headers={"CF-Access-Client-Id": cf_id, "CF-Access-Client-Secret": cf_secret},
+            stream=True,
         )
     or_key = _env(env, "OPENROUTER_KEY", "OPENROUTER_API_KEY")
     if or_key:
@@ -89,6 +93,8 @@ class ChatResult:
     finish_reason: str | None
     reasoning: str | None = None
     raw: Any = None
+    # the assistant turn to send back in the next request (content, tool calls, provider reasoning details)
+    message: dict = field(default_factory=dict)
 
 
 class ChatClient:
@@ -107,26 +113,39 @@ class ChatClient:
         rec = {"run_id": run_id, "provider": self.provider.name, "model": model, "purpose": purpose,
                "request_preview": str(messages[-1].get("content"))[:300]}
         try:
-            r = self._client.chat.completions.create(model=model, messages=messages, extra_body=extra_body or None,
-                                                     **kwargs)
+            if self.provider.stream:
+                result = self._stream(model, messages, extra_body, kwargs)
+            else:
+                result = self._complete(model, messages, extra_body, kwargs)
         except Exception as e:  # recorded, then re-raised for the caller to handle
             rec.update(latency_s=time.perf_counter() - t0, ok=False, error=f"{type(e).__name__}: {str(e)[:300]}")
             self._record(rec)
             raise
-        latency = time.perf_counter() - t0
+        result.latency_s = time.perf_counter() - t0
+        if result.cost_usd is None and self.provider.name == "local":
+            result.cost_usd = 0.0  # self-hosted: no per-call charge
+        rec.update(model=result.model, latency_s=result.latency_s, prompt_tokens=result.prompt_tokens,
+                   completion_tokens=result.completion_tokens, reasoning_tokens=result.reasoning_tokens,
+                   cost_usd=result.cost_usd, ok=True,
+                   response_preview=(result.content or str(result.tool_calls))[:300])
+        self._record(rec)
+        return result
+
+    def _complete(self, model, messages, extra_body, kwargs) -> ChatResult:
+        r = self._client.chat.completions.create(model=model, messages=messages, extra_body=extra_body or None,
+                                                 **kwargs)
         choice = r.choices[0]
         msg = choice.message
         u = r.usage
         details = getattr(u, "completion_tokens_details", None) if u else None
-        extra = (u.model_extra or {}) if u else {}
-        cost = extra.get("cost")
-        if cost is None and self.provider.name == "local":
-            cost = 0.0  # self-hosted: no per-call charge
-        result = ChatResult(
+        cost = ((u.model_extra or {}) if u else {}).get("cost")
+        tool_calls = [tc.model_dump() for tc in (msg.tool_calls or [])]
+        dumped = msg.model_dump(exclude_none=True)
+        return ChatResult(
             content=msg.content,
-            tool_calls=[tc.model_dump() for tc in (msg.tool_calls or [])],
+            tool_calls=tool_calls,
             model=r.model or model,
-            latency_s=latency,
+            latency_s=0.0,
             prompt_tokens=u.prompt_tokens if u else None,
             completion_tokens=u.completion_tokens if u else None,
             reasoning_tokens=getattr(details, "reasoning_tokens", None) if details else None,
@@ -134,13 +153,55 @@ class ChatClient:
             finish_reason=choice.finish_reason,
             reasoning=(msg.model_extra or {}).get("reasoning_content"),
             raw=r,
+            message=_assistant_turn(msg.content, tool_calls, dumped.get("reasoning_details")),
         )
-        rec.update(model=result.model, latency_s=latency, prompt_tokens=result.prompt_tokens,
-                   completion_tokens=result.completion_tokens, reasoning_tokens=result.reasoning_tokens,
-                   cost_usd=result.cost_usd, ok=True,
-                   response_preview=(result.content or str(result.tool_calls))[:300])
-        self._record(rec)
-        return result
+
+    def _stream(self, model, messages, extra_body, kwargs) -> ChatResult:
+        stream = self._client.chat.completions.create(
+            model=model, messages=messages, extra_body=extra_body or None, stream=True,
+            stream_options={"include_usage": True}, **kwargs)
+        content, reasoning, calls = [], [], {}
+        finish, usage, model_out = None, None, model
+        for chunk in stream:
+            model_out = chunk.model or model_out
+            if chunk.usage:
+                usage = chunk.usage
+            for ch in chunk.choices or []:
+                d = ch.delta
+                if d.content:
+                    content.append(d.content)
+                rc = (d.model_extra or {}).get("reasoning_content")
+                if rc:
+                    reasoning.append(rc)
+                for tc in d.tool_calls or []:
+                    slot = calls.setdefault(tc.index, {"id": None, "type": "function",
+                                                       "function": {"name": "", "arguments": ""}})
+                    if tc.id:
+                        slot["id"] = tc.id
+                    if tc.function and tc.function.name:
+                        slot["function"]["name"] += tc.function.name
+                    if tc.function and tc.function.arguments:
+                        slot["function"]["arguments"] += tc.function.arguments
+                if ch.finish_reason:
+                    finish = ch.finish_reason
+        tool_calls = [calls[i] for i in sorted(calls)]
+        for i, tc in enumerate(tool_calls):
+            tc["id"] = tc["id"] or f"call_{i}"
+        details = getattr(usage, "completion_tokens_details", None) if usage else None
+        text = "".join(content) or None
+        return ChatResult(
+            content=text,
+            tool_calls=tool_calls,
+            model=model_out,
+            latency_s=0.0,
+            prompt_tokens=usage.prompt_tokens if usage else None,
+            completion_tokens=usage.completion_tokens if usage else None,
+            reasoning_tokens=getattr(details, "reasoning_tokens", None) if details else None,
+            cost_usd=None,
+            finish_reason=finish,
+            reasoning="".join(reasoning) or None,
+            message=_assistant_turn(text, tool_calls, None),
+        )
 
     def _record(self, rec: dict) -> None:
         if self.recorder:
@@ -148,3 +209,15 @@ class ChatClient:
                 self.recorder(rec)
             except Exception:
                 pass  # recording must never break a call
+
+
+def _assistant_turn(content: str | None, tool_calls: list[dict], reasoning_details: Any) -> dict:
+    msg: dict = {"role": "assistant", "content": content or ""}
+    if tool_calls:
+        msg["tool_calls"] = [{"id": tc["id"], "type": "function",
+                              "function": {"name": tc["function"]["name"],
+                                           "arguments": tc["function"].get("arguments") or "{}"}}
+                             for tc in tool_calls]
+    if reasoning_details:
+        msg["reasoning_details"] = reasoning_details
+    return msg

@@ -27,6 +27,15 @@ CREATE TABLE IF NOT EXISTS checks (run_id TEXT, name TEXT, status TEXT, summary 
 CREATE TABLE IF NOT EXISTS llm_calls (call_id TEXT PRIMARY KEY, run_id TEXT, at TEXT, provider TEXT, model TEXT,
     purpose TEXT, latency_s REAL, prompt_tokens INTEGER, completion_tokens INTEGER, reasoning_tokens INTEGER,
     cost_usd REAL, ok INTEGER, error TEXT, request_preview TEXT, response_preview TEXT);
+CREATE TABLE IF NOT EXISTS results (run_id TEXT, case_id TEXT, rep INTEGER, variant TEXT, model TEXT, split TEXT,
+    tier TEXT, category TEXT, template TEXT, trace_id TEXT, correct INTEGER, partial REAL, score TEXT, diagnosis TEXT,
+    steps INTEGER, llm_calls INTEGER, prompt_tokens INTEGER, completion_tokens INTEGER, reasoning_tokens INTEGER,
+    cost_usd REAL, latency_s REAL, stop_reason TEXT, error TEXT, judge TEXT, at TEXT,
+    PRIMARY KEY (run_id, case_id, rep));
+CREATE TABLE IF NOT EXISTS spans (trace_id TEXT, span_id TEXT PRIMARY KEY, parent_id TEXT, name TEXT, kind TEXT,
+    start_ns INTEGER, end_ns INTEGER, duration_ms REAL, status TEXT, attributes TEXT);
+CREATE INDEX IF NOT EXISTS ix_spans_trace ON spans (trace_id);
+CREATE INDEX IF NOT EXISTS ix_results_case ON results (case_id);
 """
 
 
@@ -103,6 +112,17 @@ class Registry:
                  rec.get("reasoning_tokens"), rec.get("cost_usd"), int(rec["ok"]), rec.get("error"),
                  rec.get("request_preview"), rec.get("response_preview")),
             )
+
+    # -- evaluation results ----------------------------------------------------------------------
+    def record_result(self, row: dict) -> None:
+        cols = ("run_id", "case_id", "rep", "variant", "model", "split", "tier", "category", "template", "trace_id",
+                "correct", "partial", "score", "diagnosis", "steps", "llm_calls", "prompt_tokens",
+                "completion_tokens", "reasoning_tokens", "cost_usd", "latency_s", "stop_reason", "error", "judge")
+        vals = [row.get(c) for c in cols]
+        vals = [json.dumps(v, default=str) if isinstance(v, (dict, list)) else v for v in vals]
+        with self._con() as con:
+            con.execute(f"INSERT OR REPLACE INTO results ({','.join(cols)}, at) VALUES ({','.join('?' * len(cols))},?)",
+                        (*vals, now()))
 
     # -- queries for the web app ----------------------------------------------------------------
     def query(self, sql: str, args: tuple = ()) -> list[dict]:

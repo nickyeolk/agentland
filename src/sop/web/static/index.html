@@ -64,13 +64,20 @@ pre{white-space:pre-wrap;word-break:break-word;background:var(--bg);border:1px s
 .empty{color:var(--soft);padding:20px 0}
 .kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 14px;font-size:13.5px}
 .kv b{color:var(--soft);font-weight:500}
+.ok{color:var(--green);font-weight:600}.bad{color:var(--red);font-weight:600}
+.span{display:grid;grid-template-columns:minmax(220px,32%) 1fr 70px;gap:8px;align-items:center;font-size:12.5px;padding:3px 0;border-bottom:1px solid var(--rule)}
+.bar{height:10px;border-radius:3px;background:var(--teal);opacity:.75;min-width:2px}
+.bar.llm{background:var(--amber)}.bar.tool{background:var(--green)}.bar.analysis{background:var(--grey)}
+.sp-detail{grid-column:1/-1;display:none}.span.open .sp-detail{display:block}
+.span .tog{cursor:pointer;color:var(--teal);user-select:none;display:inline-block;width:14px}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 </style>
 </head>
 <body>
 <header>
   <h1>S&amp;OP investigator lab</h1>
   <nav id="nav">
-    <a href="#overview">Overview</a><a href="#cases">Cases</a><a href="#company">Company</a><a href="#ops">Agent Ops</a>
+    <a href="#overview">Overview</a><a href="#cases">Cases</a><a href="#company">Company</a><a href="#evals">Evaluations</a><a href="#ops">Agent Ops</a>
   </nav>
   <div class="meta" id="meta"></div>
 </header>
@@ -121,7 +128,7 @@ async function viewOverview() {
   const counts = s => o.checks.filter(c => c.status === s).length;
   const llmOk = o.llm_checks.filter(c => c.status === "pass").length;
   return `
-  <h2>Phase 1: the simulated company and its case set</h2>
+  <h2>The simulated company and its case set</h2>
   <p class="sub">A small synthetic consumer-goods company (20 products, 3 regions, 2 plants, 5 suppliers) simulated weekly for two years. Each case injects a root cause, runs the simulation with and without it, and keeps the difference as the answer key. The investigator only ever sees the observed tables and documents.</p>
   <div class="grid g4">
     <div class="card stat"><div class="n">${o.cases}</div><div class="l">cases (${Object.entries(o.by_split).map(([k,v])=>`${v} ${k}`).join(", ")})</div></div>
@@ -267,7 +274,7 @@ async function viewCompany() {
 async function viewOps() {
   const [chk, runs, llm] = await Promise.all([api("/api/ops/checks"), api("/api/ops/runs"), api("/api/ops/llm")]);
   return `<h2>Agent Ops</h2>
-  <p class="sub">Everything the lab has run, checked and spent so far. Phase 1 has no agent yet, so this covers the simulator's validation, the build runs and every LLM call (capability probes and document rewrites). Later phases add traces, eval scores and online monitoring here.</p>
+  <p class="sub">Everything the lab has run, checked and spent: the simulator's validation and the regression gate, every run, and every LLM call (probes, document rewrites, investigators and the judge). Scores and traces are under <a href="#evals">Evaluations</a>; online monitoring arrives in phase 6.</p>
   <div class="card"><h3>Validation checks <span class="muted mono" style="font-weight:400">${esc(chk.run_id || "")}</span></h3>
     ${chk.checks.map(c => `<details style="border-top:1px solid var(--rule);padding:8px 0"><summary style="color:inherit;font-weight:500">${chip(c.status)} <b>${esc(c.name)}</b>: <span class="muted">${esc(c.summary)}</span></summary><pre>${esc(JSON.stringify(c.detail, null, 2))}</pre></details>`).join("") || `<p class="empty">No checks yet.</p>`}
     <h3 style="margin-top:14px">Check history</h3><table><tr><th>Run</th><th>At</th><th>Pass</th><th>Warn</th><th>Fail</th></tr>${chk.history.map(h => `<tr><td class="mono">${esc(h.run_id)}</td><td>${esc(h.at)}</td><td>${h.pass}</td><td>${h.warn}</td><td>${h.fail}</td></tr>`).join("")}</table></div>
@@ -276,17 +283,137 @@ async function viewOps() {
     <h3 style="margin-top:14px">Recent calls</h3><div class="scroll" style="max-height:360px;overflow:auto"><table><tr><th>At</th><th>Provider</th><th>Purpose</th><th>Latency</th><th>Tokens</th><th>Reasoning</th><th>Cost</th><th>OK</th><th>Response</th></tr>
     ${llm.calls.map(c => `<tr><td class="mono">${esc(c.at.slice(5,19))}</td><td>${esc(c.provider)}<div class="muted mono">${esc(c.model)}</div></td><td>${esc(c.purpose)}</td><td>${fmt(c.latency_s,1)}s</td><td>${fmt(c.prompt_tokens)} / ${fmt(c.completion_tokens)}</td><td>${fmt(c.reasoning_tokens)}</td><td>${c.cost_usd == null ? "–" : c.cost_usd.toFixed(5)}</td><td>${c.ok ? chip("ok","pass") : chip("error","fail")}</td><td class="muted" style="max-width:320px">${esc((c.error || c.response_preview || "").slice(0,160))}</td></tr>`).join("")}</table></div></div>
   <div class="card" style="margin-top:16px"><h3>Runs</h3><div class="scroll"><table><tr><th>Run</th><th>Kind</th><th>Started</th><th>Status</th><th>Sim</th><th>Commit</th><th>Summary</th></tr>
-    ${runs.map(r => `<tr><td class="mono">${esc(r.run_id)}</td><td>${esc(r.kind)}</td><td>${esc((r.started_at||"").slice(0,19))}</td><td>${chip(r.status, r.status === "ok" ? "pass" : r.status === "running" ? "neutral" : r.status === "warn" ? "warn" : "fail")}</td><td>${esc(r.sim_version)}</td><td class="mono">${esc(r.git_commit)}</td><td class="mono muted">${esc(JSON.stringify(r.summary))}</td></tr>`).join("")}</table></div></div>`;
+    ${runs.map(r => `<tr><td class="mono">${esc(r.run_id)}</td><td>${esc(r.kind)}</td><td>${esc((r.started_at||"").slice(0,19))}</td><td>${chip(r.status, r.status === "ok" ? "pass" : r.status === "running" ? "neutral" : r.status === "warn" ? "warn" : "fail")}</td><td>${esc(r.sim_version)}</td><td class="mono">${esc(r.git_commit)}</td><td class="mono muted">${esc(runSummary(r))}</td></tr>`).join("")}</table></div></div>`;
+}
+
+function runSummary(r) {
+  const s = r.summary || {};
+  if (r.kind === "eval" && s.overall) return `${r.params.variant} · ${r.params.model} · n=${s.overall.n} · accuracy ${pct(s.overall.accuracy)} · $${fmt(s.overall.cost_per_case,4)}/case`;
+  const t = JSON.stringify(s); return t.length > 160 ? t.slice(0, 160) + "…" : t;
+}
+
+// ---------------------------------------------------------------- phases 2-3: evaluations
+const VCOL = {"P": "--grey", "P+C": "--amber", "A": "--teal"};
+const vname = r => `${r.params.variant} · ${r.params.model}`;
+const acc = (v, ci) => v == null ? "–" : `<b>${pct(v,0)}</b>${ci && ci[0] != null && !isNaN(ci[0]) ? ` <span class="muted">(${pct(ci[0],0)}–${pct(ci[1],0)})</span>` : ""}`;
+
+function scatter({points, xLabel, xFmt, height = 260}) {
+  const W = 560, H = height, L = 52, R = 20, T = 14, B = 42;
+  if (!points.length) return `<p class="empty">No runs yet</p>`;
+  const x1 = Math.max(...points.map(p => p.x)) * 1.15 || 1, y0 = 0, y1 = 1;
+  const sx = x => L + x / x1 * (W - L - R), sy = y => T + (1 - (y - y0) / (y1 - y0)) * (H - T - B);
+  let g = "";
+  for (let i = 0; i <= 4; i++) { const v = i / 4; g += `<line class="ax" x1="${L}" x2="${W-R}" y1="${sy(v)}" y2="${sy(v)}"/><text x="${L-6}" y="${sy(v)+4}" text-anchor="end">${(v*100).toFixed(0)}%</text>`; }
+  for (let i = 0; i <= 4; i++) { const v = x1 * i / 4; g += `<text x="${sx(v)}" y="${H-B+16}" text-anchor="middle">${esc(xFmt(v))}</text>`; }
+  g += `<text x="${(L+W-R)/2}" y="${H-6}" text-anchor="middle" opacity=".7">${esc(xLabel)}</text>`;
+  for (const p of points) g += `<circle cx="${sx(p.x)}" cy="${sy(p.y)}" r="6" fill="${p.color}"/><text x="${sx(p.x)+9}" y="${sy(p.y)+4}" style="fill:${css('--ink')}">${esc(p.label)}</text>`;
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="accuracy against ${esc(xLabel)}">${g}</svg></div>`;
+}
+
+async function viewEvals() {
+  const e = await api("/api/evals");
+  const b = e.leaderboard;
+  const splits = ["dev", "test", "held_out"], tiers = ["T0", "T1", "T2", "T3"];
+  const pts = key => b.map(r => ({x: r.summary.overall[key] || 0, y: r.summary.overall.accuracy, label: vname(r), color: css(VCOL[r.params.variant] || "--teal")}));
+  const cell = (r, dim, k) => { const v = (r.summary["by_" + dim] || {})[k]; return v ? `${pct(v.accuracy,0)} <span class="muted">n=${v.n}</span>` : "–"; };
+  return `<h2>Evaluations: pipeline versus agent</h2>
+  <p class="sub">Each variant runs on the same golden set and is scored against the simulator's answer key. <b>P</b> is a fixed variance tree (levels 1–2), <b>P+C</b> adds an LLM critic that can ask for more analyses (level 3), <b>A</b> is a tool-using agent that writes its own SQL (level 5). Accuracy means the top cause has the right template and entity, or "no cause" on no-cause cases. Ranges are 95% bootstrap intervals; with 42 cases they are wide.</p>
+  <div class="card"><h3>Leaderboard (latest full run of each variant and model)</h3><div class="scroll"><table>
+    <tr><th>Variant · model</th><th>Accuracy</th><th>Dev</th><th>Test</th><th>Held-out</th><th>In top 3</th><th>False alarms</th><th>Evidence valid</th><th>Table coverage</th><th>Judge (1–5)</th><th>Cost / case</th><th>Latency</th><th>Steps</th></tr>
+    ${b.map(r => { const o = r.summary.overall, j = r.summary.judge; return `<tr class="click" onclick="location.hash='#run/${r.run_id}'"><td><b>${esc(vname(r))}</b><div class="muted mono">${esc(r.run_id)}</div></td><td>${acc(o.accuracy, o.accuracy_ci)}</td>${splits.map(sp => `<td>${cell(r, "split", sp)}</td>`).join("")}<td>${pct(o.in_top3,0)}</td><td>${o.false_alarm_rate == null ? "–" : pct(o.false_alarm_rate,0)}</td><td>${o.evidence_valid == null ? "–" : pct(o.evidence_valid,0)}</td><td>${o.evidence_table_coverage == null ? "–" : pct(o.evidence_table_coverage,0)}</td><td>${judgeCell(r.summary)}</td><td>$${fmt(o.cost_per_case,4)}</td><td>${fmt(o.latency_s,0)}s</td><td>${fmt(o.steps,1)}</td></tr>`; }).join("") || `<tr><td colspan="13" class="empty">No eval runs yet. Run <span class="mono">python -m src.sop.cli eval --variant P</span>.</td></tr>`}
+  </table></div><p class="muted">Judge scores: correctness · evidence · clarity · calibration (1–5), graded against the answer key by Sonnet 5.5 and, for comparison, by GPT-6.2 Sol (another model family). Neither is calibrated against people yet. Table coverage: share of the answer key's evidence tables the investigator queried. Steps: analyses run (P, P+C) or tool calls (A).</p></div>
+  <div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>Accuracy against cost per case</h3>${scatter({points: pts("cost_per_case"), xLabel: "USD per case (local Qwen counts as $0)", xFmt: v => "$" + v.toFixed(3)})}</div>
+    <div class="card"><h3>Accuracy against latency per case</h3>${scatter({points: pts("latency_s"), xLabel: "seconds per case", xFmt: v => v.toFixed(0) + "s"})}</div>
+  </div>
+  <div class="card" style="margin-top:16px"><h3>Accuracy by tier</h3><div class="scroll"><table><tr><th>Variant · model</th>${tiers.map(t => `<th>${t}</th>`).join("")}</tr>
+    ${b.map(r => `<tr><td><b>${esc(vname(r))}</b></td>${tiers.map(t => `<td>${cell(r, "tier", t)}</td>`).join("")}</tr>`).join("")}</table></div>
+    <p class="muted">T0 no cause · T1 evidence where the gap shows · T2 upstream or disguised · T3 with red herrings.</p></div>
+  <div class="card" style="margin-top:16px"><h3>Consistency (repeated runs of the same cases)</h3>
+    ${(() => { const cr = e.runs.filter(r => r.status === "ok" && r.consistency && r.consistency.k); return cr.length ? `<table><tr><th>Variant · model</th><th>Run</th><th>Split</th><th>Cases × k</th><th>pass@k</th><th>pass^k</th><th>Mean</th></tr>${cr.map(r => `<tr class="click" onclick="location.hash='#run/${r.run_id}'"><td><b>${esc(r.params.variant)} · ${esc(r.params.model)}</b></td><td class="mono">${esc(r.run_id)}</td><td>${esc(r.params.split || "all")}</td><td>${r.consistency.cases} × ${r.consistency.k}</td><td>${pct(r.consistency.pass_at_k,0)}</td><td>${pct(r.consistency.pass_hat_k,0)}</td><td>${pct(r.consistency.mean,0)}</td></tr>`).join("")}</table><p class="muted">pass@k: right at least once in k runs. pass^k: right every time.</p>` : `<p class="empty">No repeated runs yet. Use <span class="mono">--k 3</span>.</p>`; })()}</div>
+  <div class="card" style="margin-top:16px"><h3>Accuracy by cause category</h3><div class="scroll"><table><tr><th>Variant · model</th>${["none","demand","source","make","deliver","data"].map(t => `<th>${t}</th>`).join("")}</tr>
+    ${b.map(r => `<tr><td><b>${esc(vname(r))}</b></td>${["none","demand","source","make","deliver","data"].map(t => `<td>${cell(r, "category", t)}</td>`).join("")}</tr>`).join("")}</table></div></div>
+  <div class="card" style="margin-top:16px"><h3>All eval runs</h3><div class="scroll"><table><tr><th>Run</th><th>Started</th><th>Variant · model</th><th>Label</th><th>Cases</th><th>Accuracy</th><th>Status</th></tr>
+    ${e.runs.map(r => `<tr class="click" onclick="location.hash='#run/${r.run_id}'"><td class="mono">${esc(r.run_id)}</td><td>${esc((r.started_at||"").slice(0,19))}</td><td>${esc(r.params.variant)} · ${esc(r.params.model)}</td><td>${esc(r.params.label || "")}</td><td>${r.overall ? r.overall.n : "–"}</td><td>${r.overall ? pct(r.overall.accuracy,0) : "–"}</td><td>${chip(r.status, r.status === "ok" ? "pass" : r.status === "running" ? "neutral" : "fail")}</td></tr>`).join("")}</table></div></div>`;
+}
+
+function judgeCell(sm) {
+  const js = Object.assign({}, sm.judge ? {sonnet: sm.judge} : {}, sm.judges || {});
+  const keys = Object.keys(js).filter(k => js[k] && js[k].correctness != null);
+  if (!keys.length) return "–";
+  return keys.map(k => `<div><span class="muted">${esc(k)}</span> ${[js[k].correctness, js[k].evidence, js[k].clarity, js[k].calibration].map(v => fmt(v,1)).join(" · ")}</div>`).join("");
+}
+
+function diagLine(d) {
+  if (!d) return `<span class="bad">no valid diagnosis</span>`;
+  if (d.no_cause_found || !d.causes.length) return "no cause found";
+  const c = d.causes[0]; return `${esc(c.template)} · <span class="mono">${esc(c.entity)}</span>${c.start_week != null ? ` · wk ${c.start_week}` : ""} · ${pct(c.confidence,0)}`;
+}
+
+async function viewEvalRun(id) {
+  const {run, results} = await api(`/api/evals/${id}`);
+  const o = run.summary.overall || {};
+  return `<p><a href="#evals">← Evaluations</a></p>
+  <div class="row"><h2>${esc(run.params.variant)} · ${esc(run.params.model)}</h2>${chip(run.status, run.status === "ok" ? "pass" : "neutral")}<span class="muted mono">${esc(id)} · ${esc(run.git_commit || "")}${run.params.variant === "A" ? ` · prompt ${esc(run.params.prompt_version || "")}` : ""}</span></div>
+  <div class="grid g4" style="margin:14px 0">
+    <div class="card stat"><div class="n">${pct(o.accuracy,0)}</div><div class="l">accuracy (n=${o.n ?? "–"})</div></div>
+    <div class="card stat"><div class="n">${fmt(o.partial,2)}</div><div class="l">partial credit</div></div>
+    <div class="card stat"><div class="n">$${fmt(o.cost_per_case,4)}</div><div class="l">cost per case</div></div>
+    <div class="card stat"><div class="n">${fmt(o.latency_s,0)}s</div><div class="l">latency per case</div></div>
+  </div>
+  ${(run.summary.retried_after_error || []).length ? `<p class="muted">Re-run in place after an error (outage or timeout): ${run.summary.retried_after_error.map(esc).join(", ")}.</p>` : ""}
+  <div class="card"><h3>Cases</h3><div class="scroll"><table><tr><th>Case</th><th>Tier</th><th>Split</th><th>Result</th><th>Top cause given</th><th>True cause</th><th>Steps</th><th>Tokens</th><th>Cost</th><th>Time</th><th>Stop</th></tr>
+    ${results.map(r => `<tr class="click" onclick="location.hash='#trace/${r.trace_id}'"><td class="mono">${esc(r.case_id)}${r.rep ? ` #${r.rep}` : ""}</td><td>${chip(r.tier, r.tier.toLowerCase())}</td><td>${esc(r.split)}</td><td>${r.correct ? `<span class="ok">correct</span>` : `<span class="bad">wrong</span> <span class="muted">${fmt(r.partial,1)}</span>`}</td><td>${diagLine(r.diagnosis)}</td><td>${esc(r.template)}</td><td>${r.steps}</td><td>${fmt((r.prompt_tokens||0)+(r.completion_tokens||0))}</td><td>$${fmt(r.cost_usd,4)}</td><td>${fmt(r.latency_s,0)}s</td><td class="muted">${esc(r.stop_reason || r.error || "")}</td></tr>`).join("")}</table></div>
+    <p class="muted">Click a case to open its trace.</p></div>`;
+}
+
+async function viewTrace(id) {
+  const t = await api(`/api/traces/${id}`);
+  const spans = t.spans, r = t.result;
+  const t0 = Math.min(...spans.map(s => s.start_ns)), t1 = Math.max(...spans.map(s => s.end_ns));
+  // order as a tree (parent before children, siblings by start time), not by raw start time
+  const kids = {}, ids = new Set(spans.map(s => s.span_id));
+  spans.forEach(s => { const p = s.parent_id && ids.has(s.parent_id) ? s.parent_id : "root"; (kids[p] = kids[p] || []).push(s); });
+  const ordered = [], depth = {};
+  const walk = (p, dpt) => (kids[p] || []).sort((a, b) => a.start_ns - b.start_ns).forEach(s => { depth[s.span_id] = dpt; ordered.push(s); walk(s.span_id, dpt + 1); });
+  walk("root", 0);
+  const kind = n => n.startsWith("llm.") ? "llm" : n.startsWith("tool.") ? "tool" : n.startsWith("analysis.") ? "analysis" : "";
+  const detail = a => {
+    const parts = [];
+    if (a["tool.sql"]) parts.push(`<pre>${esc(a["tool.sql"])}</pre>`);
+    if (a["tool.query"]) parts.push(`<div class="mono">search: ${esc(a["tool.query"])}</div>`);
+    if (a["tool.error"]) parts.push(`<div class="bad">${esc(a["tool.error"])}</div>`);
+    if (a["llm.tool_calls"]) parts.push(`<pre>${esc(a["llm.tool_calls"])}</pre>`);
+    if (a["llm.output"]) parts.push(`<pre>${esc(a["llm.output"])}</pre>`);
+    if (a["analysis.output"]) parts.push(`<pre>${esc(a["analysis.output"])}</pre>`);
+    if (a["critic.verdict"]) parts.push(`<div>verdict <b>${esc(a["critic.verdict"])}</b>: ${esc(a["critic.reason"])}</div>`);
+    return parts.join("");
+  };
+  const meta = a => [a["gen_ai.usage.input_tokens"] != null ? `${fmt(a["gen_ai.usage.input_tokens"])} in / ${fmt(a["gen_ai.usage.output_tokens"])} out` : "", a["llm.cost_usd"] ? `$${fmt(a["llm.cost_usd"],4)}` : "", a["tool.rows"] != null ? `${a["tool.rows"]} rows` : "", a["tool.error"] ? "error" : ""].filter(Boolean).join(" · ");
+  const span_ = (t1 - t0) || 1;
+  const rows = ordered.map(s => { const a = s.attributes; const left = (s.start_ns - t0) / span_ * 100, w = Math.max(0.3, (s.end_ns - s.start_ns) / span_ * 100); const d = detail(a);
+    return `<div class="span"><div style="padding-left:${depth[s.span_id]*14}px">${d ? `<span class="tog" onclick="this.closest('.span').classList.toggle('open')">▸</span>` : `<span class="tog"></span>`}<b>${esc(s.name)}</b> <span class="muted">${esc(meta(a))}</span></div><div style="position:relative;height:10px"><div class="bar ${kind(s.name)}" style="position:absolute;left:${left}%;width:${w}%"></div></div><div class="muted" style="text-align:right">${fmt(s.duration_ms/1000,1)}s</div>${d ? `<div class="sp-detail">${d}</div>` : ""}</div>`; }).join("");
+  const ak = r && r.answer_key, d = r && r.diagnosis;
+  const truth = ak ? (ak.no_cause ? "No root cause (noise only)" : ak.causes.map(c => `${esc(c.template)} · <span class="mono">${esc(c.entity)}</span> · from week ${c.start_week}<div class="muted">${esc(c.description)}</div>`).join("")) : "–";
+  return `<p><a href="${r ? `#run/${r.run_id}` : "#evals"}">← Run</a> · ${r ? `<a href="#case/${r.case_id}">case ${esc(r.case_id)}</a>` : ""}</p>
+  <div class="row"><h2>Trace</h2><span class="mono muted">${esc(id)}</span>${r ? chip(r.variant + " · " + r.model, "neutral") : ""}${r ? (r.correct ? chip("correct", "pass") : chip("wrong", "fail")) : ""}</div>
+  ${r ? `<div class="cmp" style="margin:14px 0"><div class="card answer"><h3>True answer</h3>${truth}</div>
+    <div class="card"><h3>Diagnosis given</h3>${d ? `${d.no_cause_found ? "<p><b>No cause found.</b></p>" : d.causes.map((c,i) => `<div style="margin-bottom:6px">${i+1}. <b>${esc(c.template)}</b> · <span class="mono">${esc(c.entity)}</span>${c.start_week != null ? ` · wk ${c.start_week}` : ""} · ${pct(c.confidence,0)}<div class="muted">${esc(c.explanation)}</div></div>`).join("")}<p>${esc(d.narrative)}</p>
+      ${d.evidence && d.evidence.length ? `<details><summary>Evidence cited (${d.evidence.length})</summary>${d.evidence.map(e => `<div style="margin-top:6px">${esc(e.finding)}<pre>${esc(e.sql)}</pre></div>`).join("")}</details>` : ""}` : `<p class="bad">No valid diagnosis.</p>`}
+      ${r.judge ? Object.entries(r.judge.judge_by || {sonnet: r.judge}).filter(([k, j]) => j && j.correctness != null).map(([k, j]) => `<p class="muted"><b>Judge ${esc(k)}:</b> correctness ${j.correctness}, evidence ${j.evidence}, clarity ${j.clarity}, calibration ${j.calibration}. ${esc(j.comment || "")}</p>`).join("") : ""}
+      <details><summary>Score detail</summary><pre>${esc(JSON.stringify(r.score, null, 2))}</pre></details></div></div>` : ""}
+  <div class="card"><h3>Spans (${spans.length})</h3><p class="muted">Click ▸ to see a span's SQL, model output or analysis result.</p><div class="legend" style="margin-bottom:8px"><span><i style="border-top-color:${css('--amber')}"></i>LLM call</span><span><i style="border-top-color:${css('--green')}"></i>tool call</span><span><i style="border-top-color:${css('--grey')}"></i>pipeline analysis</span></div>${rows}</div>`;
 }
 
 async function route() {
   const h = location.hash.slice(1) || "overview";
   const [name, arg] = h.split("/");
-  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + (name === "case" ? "cases" : name)));
+  const tab = name === "case" ? "cases" : (name === "run" || name === "trace") ? "evals" : name;
+  document.querySelectorAll("#nav a").forEach(a => a.classList.toggle("on", a.getAttribute("href") === "#" + tab));
   const app = $("#app");
   try {
     if (name !== "case") window.reveal = false;
-    app.innerHTML = name === "cases" ? await viewCases() : name === "case" ? await viewCase(arg) : name === "company" ? await viewCompany() : name === "ops" ? await viewOps() : await viewOverview();
+    app.innerHTML = name === "cases" ? await viewCases() : name === "case" ? await viewCase(arg) : name === "company" ? await viewCompany() : name === "ops" ? await viewOps() : name === "evals" ? await viewEvals() : name === "run" ? await viewEvalRun(arg) : name === "trace" ? await viewTrace(arg) : await viewOverview();
   } catch (e) { app.innerHTML = `<p class="chip fail">${esc(e.message)}</p>`; }
 }
 window.addEventListener("hashchange", () => { window.reveal = false; route(); });
