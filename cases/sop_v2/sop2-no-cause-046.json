@@ -1,0 +1,537 @@
+{
+  "case_id": "sop2-no-cause-046",
+  "seed": 1956246312,
+  "tier": "T0",
+  "split": "dev",
+  "interventions": [],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "incident",
+  "background": [
+    {
+      "driver": "unplanned_local_promos",
+      "params": {
+        "region": 1,
+        "uplift": 1.5,
+        "dip": 0.5,
+        "events": [
+          {
+            "customer": 11,
+            "family": 3,
+            "start_week": 6
+          },
+          {
+            "customer": 11,
+            "family": 1,
+            "start_week": 10
+          },
+          {
+            "customer": 11,
+            "family": 0,
+            "start_week": 15
+          },
+          {
+            "customer": 11,
+            "family": 3,
+            "start_week": 18
+          },
+          {
+            "customer": 11,
+            "family": 1,
+            "start_week": 22
+          },
+          {
+            "customer": 11,
+            "family": 3,
+            "start_week": 26
+          },
+          {
+            "customer": 11,
+            "family": 2,
+            "start_week": 29
+          },
+          {
+            "customer": 11,
+            "family": 3,
+            "start_week": 33
+          },
+          {
+            "customer": 11,
+            "family": 3,
+            "start_week": 38
+          },
+          {
+            "customer": 11,
+            "family": 3,
+            "start_week": 42
+          },
+          {
+            "customer": 11,
+            "family": 2,
+            "start_week": 47
+          },
+          {
+            "customer": 11,
+            "family": 2,
+            "start_week": 51
+          },
+          {
+            "customer": 11,
+            "family": 2,
+            "start_week": 55
+          },
+          {
+            "customer": 11,
+            "family": 2,
+            "start_week": 59
+          },
+          {
+            "customer": 11,
+            "family": 3,
+            "start_week": 63
+          },
+          {
+            "customer": 11,
+            "family": 1,
+            "start_week": 66
+          },
+          {
+            "customer": 11,
+            "family": 0,
+            "start_week": 70
+          },
+          {
+            "customer": 11,
+            "family": 0,
+            "start_week": 73
+          },
+          {
+            "customer": 11,
+            "family": 0,
+            "start_week": 78
+          },
+          {
+            "customer": 11,
+            "family": 3,
+            "start_week": 82
+          },
+          {
+            "customer": 11,
+            "family": 0,
+            "start_week": 85
+          },
+          {
+            "customer": 11,
+            "family": 1,
+            "start_week": 88
+          },
+          {
+            "customer": 11,
+            "family": 3,
+            "start_week": 91
+          },
+          {
+            "customer": 11,
+            "family": 2,
+            "start_week": 94
+          },
+          {
+            "customer": 11,
+            "family": 2,
+            "start_week": 97
+          },
+          {
+            "customer": 11,
+            "family": 3,
+            "start_week": 101
+          },
+          {
+            "customer": 12,
+            "family": 1,
+            "start_week": 4
+          },
+          {
+            "customer": 12,
+            "family": 3,
+            "start_week": 7
+          },
+          {
+            "customer": 12,
+            "family": 2,
+            "start_week": 10
+          },
+          {
+            "customer": 12,
+            "family": 1,
+            "start_week": 14
+          },
+          {
+            "customer": 12,
+            "family": 2,
+            "start_week": 18
+          },
+          {
+            "customer": 12,
+            "family": 3,
+            "start_week": 21
+          },
+          {
+            "customer": 12,
+            "family": 0,
+            "start_week": 25
+          },
+          {
+            "customer": 12,
+            "family": 2,
+            "start_week": 30
+          },
+          {
+            "customer": 12,
+            "family": 2,
+            "start_week": 35
+          },
+          {
+            "customer": 12,
+            "family": 1,
+            "start_week": 39
+          },
+          {
+            "customer": 12,
+            "family": 2,
+            "start_week": 44
+          },
+          {
+            "customer": 12,
+            "family": 1,
+            "start_week": 47
+          },
+          {
+            "customer": 12,
+            "family": 0,
+            "start_week": 51
+          },
+          {
+            "customer": 12,
+            "family": 1,
+            "start_week": 56
+          },
+          {
+            "customer": 12,
+            "family": 0,
+            "start_week": 59
+          },
+          {
+            "customer": 12,
+            "family": 2,
+            "start_week": 63
+          },
+          {
+            "customer": 12,
+            "family": 3,
+            "start_week": 66
+          },
+          {
+            "customer": 12,
+            "family": 2,
+            "start_week": 70
+          },
+          {
+            "customer": 12,
+            "family": 0,
+            "start_week": 75
+          },
+          {
+            "customer": 12,
+            "family": 3,
+            "start_week": 78
+          },
+          {
+            "customer": 12,
+            "family": 2,
+            "start_week": 81
+          },
+          {
+            "customer": 12,
+            "family": 3,
+            "start_week": 85
+          },
+          {
+            "customer": 12,
+            "family": 3,
+            "start_week": 90
+          },
+          {
+            "customer": 12,
+            "family": 2,
+            "start_week": 95
+          },
+          {
+            "customer": 12,
+            "family": 2,
+            "start_week": 100
+          },
+          {
+            "customer": 13,
+            "family": 1,
+            "start_week": 2
+          },
+          {
+            "customer": 13,
+            "family": 3,
+            "start_week": 5
+          },
+          {
+            "customer": 13,
+            "family": 3,
+            "start_week": 10
+          },
+          {
+            "customer": 13,
+            "family": 3,
+            "start_week": 13
+          },
+          {
+            "customer": 13,
+            "family": 1,
+            "start_week": 17
+          },
+          {
+            "customer": 13,
+            "family": 3,
+            "start_week": 22
+          },
+          {
+            "customer": 13,
+            "family": 1,
+            "start_week": 26
+          },
+          {
+            "customer": 13,
+            "family": 0,
+            "start_week": 29
+          },
+          {
+            "customer": 13,
+            "family": 3,
+            "start_week": 32
+          },
+          {
+            "customer": 13,
+            "family": 2,
+            "start_week": 37
+          },
+          {
+            "customer": 13,
+            "family": 0,
+            "start_week": 40
+          },
+          {
+            "customer": 13,
+            "family": 1,
+            "start_week": 44
+          },
+          {
+            "customer": 13,
+            "family": 1,
+            "start_week": 48
+          },
+          {
+            "customer": 13,
+            "family": 1,
+            "start_week": 53
+          },
+          {
+            "customer": 13,
+            "family": 2,
+            "start_week": 57
+          },
+          {
+            "customer": 13,
+            "family": 3,
+            "start_week": 62
+          },
+          {
+            "customer": 13,
+            "family": 3,
+            "start_week": 65
+          },
+          {
+            "customer": 13,
+            "family": 2,
+            "start_week": 69
+          },
+          {
+            "customer": 13,
+            "family": 0,
+            "start_week": 73
+          },
+          {
+            "customer": 13,
+            "family": 1,
+            "start_week": 76
+          },
+          {
+            "customer": 13,
+            "family": 3,
+            "start_week": 79
+          },
+          {
+            "customer": 13,
+            "family": 2,
+            "start_week": 83
+          },
+          {
+            "customer": 13,
+            "family": 1,
+            "start_week": 88
+          },
+          {
+            "customer": 13,
+            "family": 2,
+            "start_week": 91
+          },
+          {
+            "customer": 13,
+            "family": 1,
+            "start_week": 94
+          },
+          {
+            "customer": 13,
+            "family": 2,
+            "start_week": 98
+          },
+          {
+            "customer": 14,
+            "family": 3,
+            "start_week": 4
+          },
+          {
+            "customer": 14,
+            "family": 3,
+            "start_week": 8
+          },
+          {
+            "customer": 14,
+            "family": 0,
+            "start_week": 12
+          },
+          {
+            "customer": 14,
+            "family": 1,
+            "start_week": 17
+          },
+          {
+            "customer": 14,
+            "family": 3,
+            "start_week": 22
+          },
+          {
+            "customer": 14,
+            "family": 1,
+            "start_week": 27
+          },
+          {
+            "customer": 14,
+            "family": 1,
+            "start_week": 32
+          },
+          {
+            "customer": 14,
+            "family": 3,
+            "start_week": 37
+          },
+          {
+            "customer": 14,
+            "family": 1,
+            "start_week": 40
+          },
+          {
+            "customer": 14,
+            "family": 2,
+            "start_week": 44
+          },
+          {
+            "customer": 14,
+            "family": 1,
+            "start_week": 49
+          },
+          {
+            "customer": 14,
+            "family": 1,
+            "start_week": 53
+          },
+          {
+            "customer": 14,
+            "family": 0,
+            "start_week": 56
+          },
+          {
+            "customer": 14,
+            "family": 0,
+            "start_week": 60
+          },
+          {
+            "customer": 14,
+            "family": 3,
+            "start_week": 64
+          },
+          {
+            "customer": 14,
+            "family": 1,
+            "start_week": 67
+          },
+          {
+            "customer": 14,
+            "family": 3,
+            "start_week": 71
+          },
+          {
+            "customer": 14,
+            "family": 0,
+            "start_week": 75
+          },
+          {
+            "customer": 14,
+            "family": 2,
+            "start_week": 80
+          },
+          {
+            "customer": 14,
+            "family": 1,
+            "start_week": 83
+          },
+          {
+            "customer": 14,
+            "family": 3,
+            "start_week": 88
+          },
+          {
+            "customer": 14,
+            "family": 0,
+            "start_week": 91
+          },
+          {
+            "customer": 14,
+            "family": 0,
+            "start_week": 95
+          },
+          {
+            "customer": 14,
+            "family": 2,
+            "start_week": 98
+          }
+        ]
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": "solvable"
+}

@@ -1,0 +1,57 @@
+{
+  "case_id": "sop2-no-cause-043",
+  "seed": 1509619199,
+  "tier": "T0",
+  "split": "test",
+  "interventions": [],
+  "red_herrings": [
+    "late_delivery"
+  ],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "incident",
+  "background": [
+    {
+      "driver": "optimistic_override",
+      "params": {
+        "family": 2,
+        "bias": 0.25
+      }
+    },
+    {
+      "driver": "promo_uplift_miss",
+      "params": {
+        "family": 1,
+        "expected": 0.3,
+        "actual": 0.8,
+        "weeks": [
+          6,
+          12,
+          18,
+          24,
+          30,
+          36,
+          42,
+          48,
+          54,
+          60,
+          66,
+          72,
+          78,
+          84,
+          90,
+          96
+        ]
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": "solvable"
+}

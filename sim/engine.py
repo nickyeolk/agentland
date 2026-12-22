@@ -66,6 +66,14 @@ class Scenario:
     planning_lead: np.ndarray  # [T, C] lead time in master data, used by purchasing
     safety_weeks: np.ndarray  # [T, P] master data DC safety stock in weeks of cover
     master_data_changes: list[dict] = field(default_factory=list)
+    # phase 4 (ADR-026). All neutral by default, so v1 cases are unchanged.
+    # Planned promotions added on top of the company calendar: known to planning (expected uplift) and
+    # delivering `actual` uplift. {start_week, weeks, family, region, uplift, actual}
+    extra_promos: list[dict] = field(default_factory=list)
+    # Actual uplift of the company calendar's promotions, by family index, when it differs from the plan.
+    promo_actual_uplift: dict = field(default_factory=dict)
+    # Seasonal amplitude planning believes in, by family index, when it differs from the true one.
+    known_season_amp: dict = field(default_factory=dict)
 
     @classmethod
     def neutral(cls, company: Company, T: int = T_WEEKS) -> Scenario:
@@ -87,12 +95,18 @@ class Scenario:
         )
 
 
-def known_multiplier(company: Company, weeks: np.ndarray) -> np.ndarray:
+def known_multiplier(company: Company, weeks: np.ndarray, scenario: Scenario | None = None) -> np.ndarray:
     """[len(weeks), R, P] demand shape the planners know about: seasonality and communicated promotions."""
     weeks = np.asarray(weeks)
-    season = company.season(weeks)[:, company.product_family]  # [W, P]
+    season_f = company.season(weeks)
+    if scenario is not None and scenario.known_season_amp:
+        w = np.asarray(weeks, dtype=float)
+        for f, amp in scenario.known_season_amp.items():
+            season_f[:, f] = 1.0 + amp * np.sin(2 * np.pi * (w - company.family_season_phase[f]) / 52)
+    season = season_f[:, company.product_family]  # [W, P]
     mult = np.repeat(season[:, None, :], company.R, axis=1)
-    for promo in company.promo_calendar:
+    promos = list(company.promo_calendar) + (list(scenario.extra_promos) if scenario is not None else [])
+    for promo in promos:
         for i, w in enumerate(weeks):
             if promo["start_week"] <= w < promo["start_week"] + promo["weeks"]:
                 cols = company.product_family == promo["family"]
@@ -109,8 +123,13 @@ def true_demand(company: Company, noise: Noise, scenario: Scenario, T: int = T_W
     for p in company.promo_calendar:
         cols = fam == p["family"]
         s, n = p["start_week"], p["weeks"]
-        promo[s : s + n, p["region"], cols] *= 1 + p["uplift"]
+        promo[s : s + n, p["region"], cols] *= 1 + scenario.promo_actual_uplift.get(p["family"], p["uplift"])
         promo[s + n : s + n + 2, p["region"], cols] *= 0.88  # post-promo dip, not planned for
+    for p in scenario.extra_promos:
+        cols = fam == p["family"]
+        s, n = p["start_week"], p["weeks"]
+        promo[s : s + n, p["region"], cols] *= 1 + p["actual"]
+        promo[s + n : s + n + 2, p["region"], cols] *= 0.88
     promo_k = promo[:, company.customer_region, :]  # [T, K, P]
     d = company.base_demand[None] * (trend * season)[:, None, :] * promo_k * noise.demand * scenario.demand_mult
     return d
@@ -126,7 +145,7 @@ def simulate(company: Company, noise: Noise, scenario: Scenario, T: int = T_WEEK
     pipeline_weeks = transit_weeks.mean(axis=0)  # [P]
 
     demand = true_demand(company, noise, scenario, T)  # [T, K, P]
-    known = known_multiplier(company, np.arange(T + FORECAST_HORIZON + 8))  # [T+.., R, P]
+    known = known_multiplier(company, np.arange(T + FORECAST_HORIZON + 8), scenario)  # [T+.., R, P]
     base_regional = np.einsum("kp,kr->rp", company.base_demand, Rm)  # [R, P]
 
     # --- state -------------------------------------------------------------------------------
@@ -156,7 +175,8 @@ def simulate(company: Company, noise: Noise, scenario: Scenario, T: int = T_WEEK
         "produced": np.zeros((T, P)),
         "good": np.zeros((T, P)),
         "line_hours": np.zeros((T, L)),
-        "forecasts": [],  # (cycle, week, r, p, qty)
+        "forecasts": [],  # (cycle, week, [R, P]) final consensus forecast
+        "forecasts_stat": [],  # (cycle, week, [R, P]) statistical forecast, before overrides
         "plans": [],  # (cycle, week, p, qty)
         "pos": [],  # purchase orders
         "transfers": [],  # (ship_week, arrival_week, plant, r, p, qty)
@@ -172,10 +192,12 @@ def simulate(company: Company, noise: Noise, scenario: Scenario, T: int = T_WEEK
             else:
                 level = base_regional
             weeks = np.arange(t, t + FORECAST_HORIZON)
-            fc = level[None] * known[weeks] * scenario.forecast_mult[t][None]
+            stat = level[None] * known[weeks]
+            fc = stat * scenario.forecast_mult[t][None]
             forecast_latest[weeks] = fc
             for i, w in enumerate(weeks):
                 rec["forecasts"].append((t, int(w), fc[i]))
+                rec["forecasts_stat"].append((t, int(w), stat[i]))
 
             # production plan for the 4 cycle weeks; the rest of the horizon is an estimate for MRP
             sw = scenario.safety_weeks[t]

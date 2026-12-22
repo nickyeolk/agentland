@@ -1,0 +1,39 @@
+{
+  "case_id": "sop2-sales-sandbagging-023",
+  "seed": 515329359,
+  "tier": "T1",
+  "split": "dev",
+  "interventions": [
+    {
+      "template": "sales_sandbagging",
+      "params": {
+        "family": 2,
+        "region": 1,
+        "start_week": 96,
+        "cut": 0.35
+      }
+    }
+  ],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "incident",
+  "background": [
+    {
+      "driver": "optimistic_override",
+      "params": {
+        "family": 2,
+        "bias": 0.4
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": "solvable"
+}

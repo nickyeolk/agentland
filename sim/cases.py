@@ -22,9 +22,16 @@ from sim import SIM_VERSION
 from sim.analysis import affected_cells, cycle_kpis, evidence_diff, make_alert
 from sim.company import build_company
 from sim.documents import build_documents, cycle_summary_text, leak_findings
+from sim.drivers import apply_background, apply_routine_overrides
 from sim.engine import Noise, Scenario, simulate
 from sim.observe import table_fingerprint, write_internal, write_observed
-from sim.templates import RED_HERRING_KINDS, TEMPLATES, apply_red_herring, entity_label
+from sim.templates import (
+    RED_HERRING_KINDS,
+    TEMPLATES,
+    V1_TEMPLATES,
+    apply_red_herring,
+    entity_label,
+)
 
 # Templates that stay out of the active catalogue, with the reason (see docs/decisions.md).
 INACTIVE_TEMPLATES = {
@@ -34,6 +41,7 @@ INACTIVE_TEMPLATES = {
 HELD_OUT_TEMPLATES = ("labour_shortage", "lane_disruption")
 NO_HINT_T2 = ("supplier_delay", "quality_hold")
 MIN_GAP = -0.05  # the alert cell must be at least 5% below plan
+MIN_GAP_OVER = 0.08  # or, for an over-plan alert (phase 4), orders at least 8% above plan
 MIN_EXPLAINED = 0.5  # and the root cause must explain at least half of that gap
 
 
@@ -48,6 +56,14 @@ class Manifest:
     include_hint_documents: bool = True
     base_config: str = "company_v1"
     sim_version: str = SIM_VERSION
+    # phase 4 (ADR-026..029); the defaults reproduce v1 exactly
+    case_set: str = "v1"
+    kind: str = "incident"  # incident | chronic
+    background: list[dict] = field(default_factory=list)  # structural drivers [{driver, params}], both twins
+    routine_overrides: bool = False
+    alert_sides: list[str] = field(default_factory=lambda: ["short"])
+    accepted_alternatives: list[dict] = field(default_factory=list)  # [{template, entity}] for ambiguous cases
+    solvability: str | None = None  # set by the generator: solvable | marginal | ambiguous | not_detectable
 
     @classmethod
     def load(cls, path: Path) -> Manifest:
@@ -67,6 +83,13 @@ def run_twins(m: Manifest) -> dict:
 
     counterfactual_sc = Scenario.neutral(co)
     herrings = [apply_red_herring(kind, counterfactual_sc, co, herring_rng) for kind in m.red_herrings]
+    apply_background(counterfactual_sc, co, m.background)
+    if m.routine_overrides:
+        apply_routine_overrides(counterfactual_sc, co, m.seed)
+    for iv in m.interventions:
+        t = TEMPLATES[iv["template"]]
+        if t.prepare is not None:
+            t.prepare(counterfactual_sc, co, iv["params"])
     factual_sc = copy.deepcopy(counterfactual_sc)
     for iv in m.interventions:
         TEMPLATES[iv["template"]].apply(factual_sc, co, iv["params"])
@@ -74,21 +97,28 @@ def run_twins(m: Manifest) -> dict:
     f = simulate(co, noise, factual_sc)
     cf = simulate(co, noise, counterfactual_sc)
     kf, kcf = cycle_kpis(co, f), cycle_kpis(co, cf)
-    alert = make_alert(co, kf)
+    alert = make_alert(co, kf, sides=tuple(m.alert_sides))
     r, fam = alert["_cell"]
+    mk = alert["_metric_key"]
     i = kf["cycles"].index(alert["cycle_week"])
-    gap = float(kf["gap_pct"][i, r, fam])
-    effect = float(kf["gap_pct"][i, r, fam] - kcf["gap_pct"][i, r, fam])
+    gap = float(kf[mk][i, r, fam])
+    effect = float(kf[mk][i, r, fam] - kcf[mk][i, r, fam])
+    # the cell's normal spread on the alert metric, before any incident (cycles 52-92)
+    hist = [kf["cycles"].index(c) for c in range(52, 96, 4)]
+    spread = float(kf[mk][hist, r, fam].std())
     return {
         "company": co, "noise": noise, "factual": f, "counterfactual": cf, "factual_sc": factual_sc,
         "kpis_f": kf, "kpis_cf": kcf, "alert": alert, "herrings": herrings,
         "alert_gap": gap, "cause_effect": effect,
-        "explained_share": effect / gap if gap < 0 else 0.0,
+        "explained_share": effect / gap if gap * effect > 0 else 0.0,
+        "spread": spread, "snr": abs(effect) / max(spread, 1e-9),
     }
 
 
 def is_material(tw: dict) -> bool:
-    return tw["alert_gap"] <= MIN_GAP and tw["explained_share"] >= MIN_EXPLAINED
+    over = tw["alert"]["metric"] == "orders_vs_sales_plan"
+    big = tw["alert_gap"] >= MIN_GAP_OVER if over else tw["alert_gap"] <= MIN_GAP
+    return big and tw["explained_share"] >= MIN_EXPLAINED
 
 
 def _weekly(co, rec):
@@ -101,6 +131,10 @@ def _weekly(co, rec):
 
 
 def build_case(m: Manifest, out_dir: Path, rewrite_documents: Callable[[list[dict]], list[dict]] | None = None) -> dict:
+    if m.kind == "chronic":
+        from sim.cases_v2 import build_chronic_case
+
+        return build_chronic_case(m, out_dir, rewrite_documents)
     t0 = time.perf_counter()
     tw = run_twins(m)
     co = tw["company"]
@@ -123,6 +157,10 @@ def build_case(m: Manifest, out_dir: Path, rewrite_documents: Callable[[list[dic
     doc_rng = np.random.default_rng(m.seed + 2)
     summaries = [cycle_summary_text(c, tw["kpis_f"]) for c in (96, 100)]
     docs = build_documents(co, doc_rng, causes, tw["herrings"], summaries, m.include_hint_documents)
+    if m.case_set != "v1":
+        from sim.cases_v2 import background_documents, renumber
+
+        docs = renumber(docs + background_documents(co, m.background, m.include_hint_documents))
     rewritten = False
     if rewrite_documents is not None:
         docs = rewrite_documents(docs)
@@ -140,9 +178,25 @@ def build_case(m: Manifest, out_dir: Path, rewrite_documents: Callable[[list[dic
         "affected_cells": affected_cells(tw["kpis_f"], tw["kpis_cf"]),
         "red_herrings": tw["herrings"],
     }
+    if m.case_set != "v1":
+        from sim.cases_v2 import alert_override, background_key
+
+        ov = alert_override(co, m, tw["alert"])
+        answer_key.update(
+            kind="incident", alert_metric=tw["alert"]["metric"],
+            background=background_key(co, m.background) + (ov["as_cause"] if ov else []),
+            alert_cycle_override_pct=ov["override_pct"] if ov else None,
+            snr=round(tw["snr"], 2), cell_spread_pct=round(tw["spread"] * 100, 1),
+            solvability=m.solvability, accepted_alternatives=m.accepted_alternatives)
     evidence = evidence_diff(co, tw["factual"], tw["counterfactual"]) if causes else {}
 
-    write_observed(case_dir / "observed.sqlite", co, tw["factual"], tw["factual_sc"], tw["noise"], tw["alert"], docs)
+    extras = None
+    if m.case_set != "v1":
+        from sim.cases_v2 import incident_request
+
+        extras = {"request": incident_request(tw["alert"])}
+    write_observed(case_dir / "observed.sqlite", co, tw["factual"], tw["factual_sc"], tw["noise"], tw["alert"], docs,
+                   extras=extras)
     write_internal(
         case_dir / "internal.sqlite",
         {"manifest": asdict(m), "answer_key": answer_key, "alert": alert, "evidence": evidence,
@@ -178,7 +232,8 @@ def generate_manifests(out_dir: Path, per_template: int = 4, no_cause: int = 6, 
         n += 1
         return f"sop-{prefix}-{n:03d}"
 
-    for name, t in TEMPLATES.items():
+    for name in V1_TEMPLATES:
+        t = TEMPLATES[name]
         if name in INACTIVE_TEMPLATES:
             continue
         for j in range(per_template):

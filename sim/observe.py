@@ -54,6 +54,13 @@ CREATE INDEX ix_inv ON inventory (week, region, product);
 CREATE INDEX ix_pa ON production_actual (week, line, product);
 """
 
+V2_SCHEMA = """
+CREATE TABLE investigation_request (kind TEXT, question TEXT, first_week INTEGER, last_week INTEGER, scope TEXT,
+    metric TEXT, value REAL);
+CREATE TABLE forecast_statistical (cycle_week INTEGER, week INTEGER, region TEXT, product TEXT, forecast_qty INTEGER);
+CREATE INDEX ix_fcs ON forecast_statistical (cycle_week, region, product);
+"""
+
 INTERNAL_SCHEMA = """
 CREATE TABLE manifest (json TEXT);
 CREATE TABLE answer_key (json TEXT);
@@ -80,10 +87,15 @@ def write_observed(
     rec: dict,
     scenario: Scenario,
     noise: Noise,
-    alert: dict,
+    alert: dict | None,
     documents: list[dict],
+    extras: dict | None = None,
 ) -> None:
+    """extras (phase 4 cases only): {"request": {...}} adds the investigation_request and forecast_statistical
+    tables. v1 cases are written exactly as before."""
     con = _connect_new(path, OBSERVED_SCHEMA)
+    if extras is not None:
+        con.executescript(V2_SCHEMA)
     T = T_WEEKS
     ins = lambda table, rows: con.executemany(  # noqa: E731
         f"INSERT INTO {table} VALUES ({','.join('?' * len(rows[0]))})", rows
@@ -102,7 +114,8 @@ def write_observed(
     ins("lanes", [(PLANTS[a], REGIONS[r], int(co.lane_transit[a, r]))
                   for a in range(co.lane_transit.shape[0]) for r in range(co.R)])
     ins("promotions", [(p["start_week"], p["start_week"] + p["weeks"] - 1, REGIONS[p["region"]], FAMILIES[p["family"]],
-                        p["uplift"] * 100) for p in co.promo_calendar if p["start_week"] < T])
+                        p["uplift"] * 100) for p in list(co.promo_calendar) + list(scenario.extra_promos)
+                       if p["start_week"] < T])
 
     md = []
     for c in range(co.C):
@@ -168,9 +181,16 @@ def write_observed(
             agg[key] = agg.get(key, 0.0) + q
     ins("transfers", [(k[0], k[1], k[2], k[3], int(round(v)), k[4]) for k, v in agg.items() if v >= 0.5])
 
-    ins("sop_alerts", [(alert["cycle_week"], alert["weeks"][0], alert["weeks"][1], alert["region"], alert["family"],
-                        alert["metric"], alert["plan_units"], alert["shipped_units"], alert["gap_pct"],
-                        alert["revenue_gap"])])
+    if alert is not None:
+        ins("sop_alerts", [(alert["cycle_week"], alert["weeks"][0], alert["weeks"][1], alert["region"],
+                            alert["family"], alert["metric"], alert["plan_units"], alert["shipped_units"],
+                            alert["gap_pct"], alert["revenue_gap"])])
+    if extras is not None:
+        rq = extras["request"]
+        ins("investigation_request", [(rq["kind"], rq["question"], rq["first_week"], rq["last_week"], rq["scope"],
+                                       rq["metric"], rq["value"])])
+        ins("forecast_statistical", [(c, w, REGIONS[r], co.products[p], int(round(fc[r, p])))
+                                     for c, w, fc in rec["forecasts_stat"] for r in range(co.R) for p in range(co.P)])
     ins("documents", [(d["doc_id"], d["week"], d["doc_type"], d["author"], d["subject"], d["body"]) for d in documents])
     con.commit()
     con.close()

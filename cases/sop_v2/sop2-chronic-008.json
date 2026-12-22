@@ -1,0 +1,56 @@
+{
+  "case_id": "sop2-chronic-008",
+  "seed": 1435237503,
+  "tier": "C2",
+  "split": "test",
+  "interventions": [],
+  "red_herrings": [],
+  "include_hint_documents": false,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "chronic",
+  "background": [
+    {
+      "driver": "promo_uplift_miss",
+      "params": {
+        "family": 0,
+        "expected": 0.3,
+        "actual": 0.8,
+        "weeks": [
+          5,
+          11,
+          17,
+          23,
+          29,
+          35,
+          41,
+          47,
+          53,
+          59,
+          65,
+          71,
+          77,
+          83,
+          89,
+          95,
+          101
+        ]
+      }
+    },
+    {
+      "driver": "sales_sandbagging",
+      "params": {
+        "region": 0,
+        "cut": 0.3
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": null
+}

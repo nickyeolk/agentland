@@ -1,0 +1,46 @@
+{
+  "case_id": "sop2-quality-hold-031",
+  "seed": 1238955356,
+  "tier": "T1",
+  "split": "test",
+  "interventions": [
+    {
+      "template": "quality_hold",
+      "params": {
+        "component": 3,
+        "start_week": 97,
+        "duration_weeks": 4,
+        "hold_weeks": 4
+      }
+    }
+  ],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "incident",
+  "background": [
+    {
+      "driver": "sales_sandbagging",
+      "params": {
+        "region": 2,
+        "cut": 0.3
+      }
+    },
+    {
+      "driver": "optimistic_override",
+      "params": {
+        "family": 3,
+        "bias": 0.4
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": "solvable"
+}

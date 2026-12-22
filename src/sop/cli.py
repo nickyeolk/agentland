@@ -14,6 +14,12 @@ Phases 2 and 3 (evaluation):
     python -m src.sop.cli eval --variant P+C --model sonnet --judge
     python -m src.sop.cli gate          # CI regression gate: P on every case against evals/sop/gate_baseline.json
     python -m src.sop.cli gate --update # accept the current results as the new baseline
+
+Phase 4 (case set v2: chronic forecast error, incidents on a realistic background; see plan section 12):
+    python -m src.sop.cli generate --set v2
+    python -m src.sop.cli build --set v2
+    python -m src.sop.cli check --set v2
+    python -m src.sop.cli eval --set v2 --variant A --model sonnet
 """
 
 from __future__ import annotations
@@ -25,31 +31,37 @@ import time
 from pathlib import Path
 
 from sim.cases import Manifest, build_case, generate_manifests
-from src.sop import CASES_DATA_DIR, DATA_DIR, MANIFEST_DIR
+from src.sop import CASE_SETS, DATA_DIR
 from src.sop.registry import Registry
 
 
-def _manifests() -> list[Manifest]:
-    paths = sorted(MANIFEST_DIR.glob("*.json"))
+def _manifests(case_set: str = "v1") -> list[Manifest]:
+    paths = sorted(CASE_SETS[case_set][0].glob("*.json"))
     if not paths:
-        sys.exit("no manifests: run `python -m src.sop.cli generate` first")
+        sys.exit(f"no manifests: run `python -m src.sop.cli generate --set {case_set}` first")
     return [Manifest.load(p) for p in paths]
 
 
 def cmd_generate(reg: Registry, args) -> None:
-    run = reg.start_run("generate", {"per_template": args.per_template, "no_cause": args.no_cause})
-    for old in MANIFEST_DIR.glob("*.json"):
+    manifest_dir = CASE_SETS[args.set][0]
+    run = reg.start_run("generate", {"per_template": args.per_template, "no_cause": args.no_cause, "set": args.set})
+    for old in manifest_dir.glob("*.json"):
         old.unlink()
     t = time.perf_counter()
-    ms = generate_manifests(MANIFEST_DIR, per_template=args.per_template, no_cause=args.no_cause)
+    if args.set == "v2":
+        from sim.cases_v2 import generate_v2_manifests
+
+        ms = generate_v2_manifests(manifest_dir)
+    else:
+        ms = generate_manifests(manifest_dir, per_template=args.per_template, no_cause=args.no_cause)
     summary = {"manifests": len(ms), "seconds": round(time.perf_counter() - t, 1)}
     reg.finish_run(run, "ok", summary)
-    print(f"generated {len(ms)} manifests in {summary['seconds']}s -> {MANIFEST_DIR}")
+    print(f"generated {len(ms)} manifests in {summary['seconds']}s -> {manifest_dir}")
 
 
 def cmd_build(reg: Registry, args) -> None:
     rewriter = None
-    run = reg.start_run("build", {"rewrite_docs": args.rewrite_docs})
+    run = reg.start_run("build", {"rewrite_docs": args.rewrite_docs, "set": args.set})
     if args.rewrite_docs:
         from src.llm.openai_compat import ChatClient, load_providers
         from src.sop.docs_llm import DocumentRewriter
@@ -59,8 +71,8 @@ def cmd_build(reg: Registry, args) -> None:
         rewriter = DocumentRewriter(client, DATA_DIR / "doc_cache", run_id=run, limit=args.rewrite_docs)
     t = time.perf_counter()
     n = 0
-    for m in _manifests():
-        s = build_case(m, CASES_DATA_DIR, rewrite_documents=rewriter)
+    for m in _manifests(args.set):
+        s = build_case(m, CASE_SETS[args.set][1], rewrite_documents=rewriter)
         reg.record_case(run, s)
         n += 1
         print(f"  {s['case_id']:32s} {s['tier']}  alert {s['alert']['region']}/{s['alert']['family']} "
@@ -74,10 +86,19 @@ def cmd_build(reg: Registry, args) -> None:
 
 def cmd_check(reg: Registry, args) -> int:
     from src.llm.openai_compat import LOCAL_MODEL
-    from src.sop.checks import run_all
+    from src.sop.checks import run_all, run_v2
     from src.sop.docs_llm import DocumentRewriter
 
-    run = reg.start_run("check")
+    run = reg.start_run("check", {"set": args.set})
+    if args.set == "v2":
+        results = run_v2(reg, run, _manifests("v2"))
+        failed = [r["name"] for r in results if r["status"] == "fail"]
+        for r in results:
+            print(f"  [{r['status'].upper():4s}] {r['name']}: {r['summary']}")
+        reg.finish_run(run, "failed" if failed else "ok",
+                       {"pass": sum(r["status"] == "pass" for r in results),
+                        "warn": sum(r["status"] == "warn" for r in results), "fail": len(failed)})
+        return 1 if failed else 0
     cache = DATA_DIR / "doc_cache"
     # rebuild the way the cases were last built: with the cached rewrites only if that build used them
     built_with_rewrites = reg.query("SELECT MAX(documents_rewritten) AS r FROM cases")[0]["r"]
@@ -143,11 +164,11 @@ def cmd_llm_probe(reg: Registry, args) -> int:
 def cmd_eval(reg: Registry, args) -> int:
     from src.sop.evaluate import run_eval
 
-    budget = {"max_steps": args.max_steps, "max_cost_usd": args.max_cost}
-    print(f"eval: variant={args.variant} model={args.model} split={args.split or 'all'} k={args.k}")
+    budget = {"max_steps": args.max_steps, "max_cost_usd": args.max_cost, "max_seconds": args.max_seconds}
+    print(f"eval: set={args.set} variant={args.variant} model={args.model} split={args.split or 'all'} k={args.k}")
     s = run_eval(reg, variant=args.variant, model=args.model, split=args.split, tier=args.tier,
                  ids=args.ids.split(",") if args.ids else None, k=args.k, workers=args.workers, budget=budget,
-                 with_judge=args.judge, label=args.label)
+                 with_judge=args.judge, label=args.label, case_set=args.set)
     o = s["overall"]
     print(f"run {s['run_id']}: accuracy {o['accuracy']:.1%} {o['accuracy_ci']} partial {o['partial']:.2f} "
           f"cost/case ${o['cost_per_case']:.4f} latency {o['latency_s']}s steps {o['steps']}")
@@ -204,6 +225,15 @@ def cmd_summarise(reg: Registry, args) -> int:
     return 0
 
 
+def cmd_rescore(reg: Registry, args) -> int:
+    from src.sop.evaluate import rescore
+
+    for run_id in args.run_ids.split(","):
+        s = rescore(reg, run_id)
+        print(f"{run_id}: accuracy {s['overall']['accuracy']:.1%}; {len(s['rescored']['changed'])} cases changed")
+    return 0
+
+
 def cmd_retry_errors(reg: Registry, args) -> int:
     from src.sop.evaluate import retry_errors
 
@@ -223,20 +253,24 @@ def cmd_serve(reg: Registry, args) -> None:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m src.sop.cli")
     sub = p.add_subparsers(dest="cmd", required=True)
-    g = sub.add_parser("generate")
+    def with_set(sp):
+        sp.add_argument("--set", default="v1", choices=sorted(CASE_SETS), help="case set (v1 frozen golden set, v2)")
+        return sp
+
+    g = with_set(sub.add_parser("generate"))
     g.add_argument("--per-template", type=int, default=4)
     g.add_argument("--no-cause", type=int, default=6)
-    b = sub.add_parser("build")
+    b = with_set(sub.add_parser("build"))
     b.add_argument("--rewrite-docs", type=int, default=0, help="max new LLM document rewrites (0 = off)")
     b.add_argument("--provider", default="local")
-    sub.add_parser("check")
+    with_set(sub.add_parser("check"))
     sub.add_parser("llm-probe")
-    a = sub.add_parser("all")
+    a = with_set(sub.add_parser("all"))
     a.add_argument("--per-template", type=int, default=4)
     a.add_argument("--no-cause", type=int, default=6)
     a.add_argument("--rewrite-docs", type=int, default=0)
     a.add_argument("--provider", default="local")
-    e = sub.add_parser("eval")
+    e = with_set(sub.add_parser("eval"))
     e.add_argument("--variant", choices=["P", "P+C", "A"], required=True)
     e.add_argument("--model", default="none", help="none | qwen | qwen-fast | sonnet | haiku")
     e.add_argument("--split", help="dev, test, held_out or a comma list (default: all)")
@@ -246,6 +280,7 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--workers", type=int, default=6)
     e.add_argument("--max-steps", type=int, default=25)
     e.add_argument("--max-cost", type=float, default=0.60, help="USD per case")
+    e.add_argument("--max-seconds", type=float, default=900.0, help="wall-clock seconds per case")
     e.add_argument("--judge", action="store_true", help="grade narratives with the LLM judge")
     e.add_argument("--label")
     rj = sub.add_parser("rejudge", help="grade existing eval runs with another judge model")
@@ -253,6 +288,8 @@ def main(argv: list[str] | None = None) -> int:
     rj.add_argument("--judge-model", default="gpt")
     sm = sub.add_parser("summarise", help="rebuild eval run summaries from stored results")
     sm.add_argument("run_ids", help="comma-separated eval run ids")
+    rs = sub.add_parser("rescore", help="re-score stored diagnoses against the current answer keys (no model calls)")
+    rs.add_argument("run_ids", help="comma-separated eval run ids")
     rt = sub.add_parser("retry-errors", help="re-run, in place, the cases of a run that ended in an error")
     rt.add_argument("run_id")
     rt.add_argument("--workers", type=int, default=6)
@@ -281,6 +318,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_rejudge(reg, args)
     elif args.cmd == "summarise":
         return cmd_summarise(reg, args)
+    elif args.cmd == "rescore":
+        return cmd_rescore(reg, args)
     elif args.cmd == "retry-errors":
         return cmd_retry_errors(reg, args)
     elif args.cmd == "gate":

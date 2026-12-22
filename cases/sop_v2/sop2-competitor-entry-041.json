@@ -1,0 +1,51 @@
+{
+  "case_id": "sop2-competitor-entry-041",
+  "seed": 1961679343,
+  "tier": "T2",
+  "split": "dev",
+  "interventions": [
+    {
+      "template": "competitor_entry",
+      "params": {
+        "family": 1,
+        "region": 0,
+        "start_week": 95,
+        "loss": 0.06,
+        "customer_factor": {
+          "0": 0.6525099786329718,
+          "1": 1.4842098774147305,
+          "2": 1.333713537075234,
+          "3": 1.1319002068918507,
+          "4": 1.490823345081509,
+          "5": 1.1276680763263447,
+          "6": 0.6484320512887265,
+          "7": 0.6946833900872444,
+          "8": 1.0579894281868514,
+          "9": 0.8453107457523329
+        }
+      }
+    }
+  ],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "incident",
+  "background": [
+    {
+      "driver": "sales_sandbagging",
+      "params": {
+        "region": 2,
+        "cut": 0.3
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": "not_detectable"
+}

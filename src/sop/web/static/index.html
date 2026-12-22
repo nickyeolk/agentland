@@ -150,21 +150,21 @@ async function viewOverview() {
   </table></div></div>`;
 }
 
-let caseFilter = {tier: "", split: "", template: ""};
+let caseFilter = {tier: "", split: "", template: "", case_set: "v1"};
 async function viewCases() {
   const rows = await api("/api/cases");
   const templates = [...new Set(rows.flatMap(r => r.templates.length ? r.templates : ["no_cause"]))].sort();
   const sel = (k, opts) => `<select data-k="${k}"><option value="">all ${k}s</option>${opts.map(o => `<option ${caseFilter[k]===o?"selected":""}>${esc(o)}</option>`).join("")}</select>`;
-  const shown = rows.filter(r => (!caseFilter.tier || r.tier === caseFilter.tier) && (!caseFilter.split || r.split === caseFilter.split)
+  const shown = rows.filter(r => (!caseFilter.case_set || r.case_set === caseFilter.case_set) && (!caseFilter.tier || r.tier === caseFilter.tier) && (!caseFilter.split || r.split === caseFilter.split)
     && (!caseFilter.template || (r.templates.length ? r.templates : ["no_cause"]).includes(caseFilter.template)));
   setTimeout(() => document.querySelectorAll("select[data-k]").forEach(s => s.onchange = () => { caseFilter[s.dataset.k] = s.value; route(); }));
   return `<h2>Cases</h2>
-  <p class="sub">Each row is one investigation. The alert is what the investigator receives; the template is the hidden answer. Tiers: T0 no cause, T1 evidence where the gap shows, T2 upstream or disguised, T3 with red herrings.</p>
-  <div class="row" style="margin-bottom:12px">${sel("tier", ["T0","T1","T2","T3"])}${sel("split", ["dev","test","held_out"])}${sel("template", templates)}<span class="muted">${shown.length} of ${rows.length}</span></div>
+  <p class="sub">Each row is one investigation. The alert is what the investigator receives; the template is the hidden answer. Tiers: T0 no cause, T1 evidence where the gap shows, T2 upstream or disguised, T3 with red herrings; C1–C3 chronic forecast-error questions with 1–3 drivers. Set v1 is the frozen golden set; v2 (phase 4) adds structural forecast error, chronic questions and new causes.</p>
+  <div class="row" style="margin-bottom:12px">${sel("case_set", ["v1","v2"])}${sel("tier", ["T0","T1","T2","T3","C1","C2","C3"])}${sel("split", ["dev","test","held_out"])}${sel("template", templates)}<span class="muted">${shown.length} of ${rows.length}</span></div>
   <div class="card scroll"><table>
     <tr><th>Case</th><th>Tier</th><th>Split</th><th>Alert (what the agent sees)</th><th>Gap</th><th>Root cause (hidden)</th><th>Cause explains</th></tr>
     ${shown.map(r => `<tr class="click" onclick="location.hash='#case/${r.case_id}'"><td class="mono">${esc(r.case_id)}</td><td>${chip(r.tier, r.tier.toLowerCase())}</td><td>${esc(r.split)}</td>
-      <td>${esc(r.alert.region)} · ${esc(r.alert.family)}</td><td>${fmt(r.alert.gap_pct,1)}%</td><td>${esc(r.templates.join(", ") || "none")}</td><td>${r.templates.length ? pct(r.explained_share, 0) : "–"}</td></tr>`).join("")}
+      <td>${r.kind === "chronic" ? `forecast error over weeks ${r.alert.weeks[0]}–${r.alert.weeks[1]} (WMAPE)` : `${esc(r.alert.region)} · ${esc(r.alert.family)}${r.alert.metric === "orders_vs_sales_plan" ? ` <span class="muted">orders above plan</span>` : ""}`}</td><td>${fmt(r.alert.gap_pct,1)}%</td><td>${esc(r.templates.join(", ") || "none")}</td><td>${r.templates.length ? pct(r.explained_share, 0) : "–"}</td></tr>`).join("")}
   </table></div>`;
 }
 
@@ -177,8 +177,37 @@ const EXAMPLES = [
   ["Try to read the answer (blocked)", "SELECT * FROM answer_key"],
 ];
 
+function bgList(ak) {
+  return (ak.background || []).length ? ak.background.map(b => `${esc(b.template)} · <span class="mono">${esc(b.entity)}</span>`).join("<br>") : "none";
+}
+
+function chronicAnswer(ak) {
+  return `<p><b>${fmt(ak.total_error_pct,1)}% WMAPE</b> (bias ${fmt(ak.bias_pct,1)}%), of which <b>${fmt(ak.noise_floor_pct,1)}%</b> is the noise floor (every driver off). Contributions are Shapley values over ${ak.subsets_simulated} simulated subsets of drivers, so they add up exactly.</p>
+    <table><tr><th>Driver</th><th>Entity</th><th>Points of WMAPE</th><th>What happens</th></tr>${ak.causes.map(x => `<tr><td><b>${esc(x.template)}</b></td><td class="mono">${esc(x.entity)}</td><td>${fmt(x.contribution_pct_points,2)}</td><td class="muted">${esc(x.description)}</td></tr>`).join("")}</table>`;
+}
+
+async function viewChronicCase(c, id) {
+  const ak = c.answer_key, rq = c.request;
+  const fam = Object.entries(ak.by_family || {}), reg = Object.entries(ak.by_region || {});
+  const answer = window.reveal ? `<div class="card answer"><h3>Answer key</h3>${chronicAnswer(ak)}
+      <div class="kv" style="margin-top:10px"><b>Statistical forecast alone</b><span>${fmt(ak.statistical_wmape_pct,1)}% WMAPE</span></div></div>`
+    : `<div class="card answer"><h3>Answer key</h3><p class="muted">Hidden, as it is from the investigator.</p><button onclick="window.reveal=true;route()">Reveal answer key</button></div>`;
+  return `<p><a href="#cases">← Cases</a></p>
+  <div class="row"><h2 class="mono">${esc(id)}</h2>${chip(c.manifest.tier, "neutral")}${chip(c.manifest.split, "neutral")}${chip("chronic", "warn")}<span class="muted">seed ${c.manifest.seed} · set ${esc(c.case_set)}</span></div>
+  <div class="grid g2" style="margin-top:14px">
+    <div class="card alert"><h3>The question (all the investigator is told)</h3><p style="font-size:15px">${esc(rq.question)}</p>
+      <h3 style="margin-top:14px">Error by family and region</h3><table><tr><th></th><th>WMAPE</th><th>Bias</th></tr>
+      ${fam.concat(reg).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${fmt(v.wmape,1)}%</td><td>${fmt(v.bias,1)}%</td></tr>`).join("")}</table>
+      <p class="muted">From the answer key's simulation; the investigator has to compute these itself.</p></div>
+    ${answer}
+  </div>
+  <div class="card" style="margin-top:16px"><h3>Documents the investigator can read (${c.documents.length})</h3><div style="max-height:330px;overflow:auto">
+      ${c.documents.map(d => `<div class="doc"><div class="row"><b>${esc(d.subject)}</b>${chip(d.doc_type, "neutral")}<span class="muted">week ${d.week} · ${esc(d.author)}</span></div><div>${esc(d.body)}</div></div>`).join("")}</div></div>`;
+}
+
 async function viewCase(id) {
   const c = await api(`/api/cases/${id}`);
+  if (c.answer_key.kind === "chronic") return viewChronicCase(c, id);
   const a = c.alert, ak = c.answer_key;
   const s = await api(`/api/cases/${id}/series?region=${a.region}&family=${a.family}`);
   const teal = css("--teal"), grey = css("--grey"), amber = css("--amber");
@@ -201,6 +230,8 @@ async function viewCase(id) {
         <b>Parameters</b><span class="mono">${esc(JSON.stringify(x.params))}</span><b>Evidence should show in</b><span class="mono">${esc(x.evidence_tables.join(", "))}</span></div>`).join("<hr>")}
       <div class="kv" style="margin-top:10px"><b>Gap explained by cause</b><span>${ak.no_cause ? "–" : `${fmt(ak.cause_effect_pct_points,1)} of ${fmt(ak.alert_gap_pct,1)} points (${pct(ak.explained_share,0)})`}</span>
       <b>Red herrings</b><span>${ak.red_herrings.length ? ak.red_herrings.map(h => esc(JSON.stringify(h))).join("<br>") : "none"}</span>
+      ${ak.kind ? `<b>Background drivers (the usual error, both twins)</b><span>${bgList(ak)}</span>
+      <b>Solvability</b><span>${esc(ak.solvability)} · signal-to-noise ${fmt(ak.snr,2)} (cause effect over the cell's normal spread of ${fmt(ak.cell_spread_pct,1)} points)${(ak.accepted_alternatives || []).length ? `; also accepted: ${ak.accepted_alternatives.map(x => esc(x.template + " " + x.entity)).join(", ")}` : ""}</span>` : ""}
       <b>Affected cells</b><span>${ak.affected_cells.map(x => `${x.region}/${x.family} ${x.effect_pct_points}pt`).join(" · ") || "none"}</span></div>
       <details style="margin-top:10px"><summary>Twin-run differences by table (where the evidence is)</summary>
         ${Object.entries(c.evidence).map(([t, rows]) => `<h3 style="margin-top:12px" class="mono">${esc(t)}</h3><table><tr><th>Key</th><th>With cause</th><th>Without</th></tr>${rows.map(r => `<tr><td class="mono">${esc(r.key)}</td><td>${fmt(r.factual,1)}</td><td>${fmt(r.counterfactual,1)}</td></tr>`).join("")}</table>`).join("") || `<p class="muted">No cause, no differences.</p>`}
@@ -218,7 +249,7 @@ async function viewCase(id) {
   <div class="row"><h2 class="mono">${esc(id)}</h2>${chip(c.manifest.tier, c.manifest.tier.toLowerCase())}${chip(c.manifest.split, "neutral")}<span class="muted">seed ${c.manifest.seed} · sim ${esc(c.manifest.sim_version)}</span></div>
   <div class="grid g2" style="margin-top:14px">
     <div class="card alert"><h3>The alert (all the investigator is told)</h3>
-      <p style="font-size:16px;margin:0 0 6px"><b>${esc(a.region)} · ${esc(a.family)}</b>: shipments ${fmt(a.gap_pct,1)}% against the sales plan in weeks ${a.weeks[0]}–${a.weeks[1]}.</p>
+      <p style="font-size:16px;margin:0 0 6px"><b>${esc(a.region)} · ${esc(a.family)}</b>: ${a.metric === "orders_vs_sales_plan" ? "customer orders" : "shipments"} ${fmt(a.gap_pct,1)}% against the sales plan in weeks ${a.weeks[0]}–${a.weeks[1]}.</p>
       <div class="kv"><b>Plan</b><span>${fmt(a.plan_units)} units</span><b>Shipped</b><span>${fmt(a.shipped_units)} units</span><b>Revenue gap</b><span>${fmt(a.revenue_gap)}</span><b>Unusualness</b><span>z = ${a.z_score}</span></div>
       <h3 style="margin-top:14px">Analysis-cycle gap by region and family</h3>${heat}
       <p class="muted" style="margin-top:6px">${window.reveal ? "Outlined cells are the ones the root cause moved by 3 points or more." : ""}</p></div>
@@ -310,32 +341,44 @@ function scatter({points, xLabel, xFmt, height = 260}) {
   return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="accuracy against ${esc(xLabel)}">${g}</svg></div>`;
 }
 
+let evalSet = "v1";
 async function viewEvals() {
   const e = await api("/api/evals");
-  const b = e.leaderboard;
+  const b = e.leaderboard.filter(r => (r.case_set || "v1") === evalSet);
+  const v2 = evalSet === "v2";
+  setTimeout(() => { const s = $("#evalset"); if (s) s.onchange = () => { evalSet = s.value; route(); }; });
   const splits = ["dev", "test", "held_out"], tiers = ["T0", "T1", "T2", "T3"];
   const pts = key => b.map(r => ({x: r.summary.overall[key] || 0, y: r.summary.overall.accuracy, label: vname(r), color: css(VCOL[r.params.variant] || "--teal")}));
   const cell = (r, dim, k) => { const v = (r.summary["by_" + dim] || {})[k]; return v ? `${pct(v.accuracy,0)} <span class="muted">n=${v.n}</span>` : "–"; };
+  const solv = ["solvable", "marginal", "ambiguous", "not_detectable"];
+  const v2card = v2 ? `<div class="card" style="margin-top:16px"><h3>Case set v2: by question kind and solvability</h3><div class="scroll"><table>
+    <tr><th>Variant · model</th><th>Incident</th><th>Chronic</th><th>Driver recall</th><th>False drivers / case</th><th>Contribution error (points)</th>${solv.map(t => `<th>${t.replace("_", " ")}</th>`).join("")}</tr>
+    ${b.map(r => { const ch = (r.summary.by_kind || {}).chronic || {}; return `<tr><td><b>${esc(vname(r))}</b></td><td>${cell(r, "kind", "incident")}</td><td>${cell(r, "kind", "chronic")}</td><td>${ch.driver_recall == null ? "–" : pct(ch.driver_recall,0)}</td><td>${fmt(ch.false_drivers,2)}</td><td>${fmt(ch.contribution_mae,2)}</td>${solv.map(t => `<td>${cell(r, "solvability", t)}</td>`).join("")}</tr>`; }).join("")}</table></div>
+    <p class="muted">Chronic: correct means every driver worth at least 1 point of WMAPE named, and no driver named that isn't there. Contribution error: mean absolute error of the stated points per material driver. Solvability comes from the cause's signal-to-noise ratio in the alert cell; on not-detectable cases "no cause" is correct, on ambiguous ones an accepted alternative is.</p></div>` : "";
   return `<h2>Evaluations: pipeline versus agent</h2>
-  <p class="sub">Each variant runs on the same golden set and is scored against the simulator's answer key. <b>P</b> is a fixed variance tree (levels 1–2), <b>P+C</b> adds an LLM critic that can ask for more analyses (level 3), <b>A</b> is a tool-using agent that writes its own SQL (level 5). Accuracy means the top cause has the right template and entity, or "no cause" on no-cause cases. Ranges are 95% bootstrap intervals; with 42 cases they are wide.</p>
+  <div class="row" style="margin-bottom:10px"><select id="evalset"><option value="v1" ${evalSet==="v1"?"selected":""}>case set v1 (golden set, 42 cases)</option><option value="v2" ${evalSet==="v2"?"selected":""}>case set v2 (phase 4: realistic error, chronic questions)</option></select></div>
+  <p class="sub">Each variant runs on the same case set and is scored against the simulator's answer key. <b>P</b> is a fixed variance tree (levels 1–2), <b>P+C</b> adds an LLM critic that can ask for more analyses (level 3), <b>A</b> is a tool-using agent that writes its own SQL (level 5). Accuracy means the top cause has the right template and entity, or "no cause" on no-cause cases. Ranges are 95% bootstrap intervals; with 42-47 cases they are wide. Case set v2 (phase 4) adds structural forecast error, chronic forecast-error questions and new causes; its no-cause cases sit on a background of the usual error.</p>
   <div class="card"><h3>Leaderboard (latest full run of each variant and model)</h3><div class="scroll"><table>
     <tr><th>Variant · model</th><th>Accuracy</th><th>Dev</th><th>Test</th><th>Held-out</th><th>In top 3</th><th>False alarms</th><th>Evidence valid</th><th>Table coverage</th><th>Judge (1–5)</th><th>Cost / case</th><th>Latency</th><th>Steps</th></tr>
     ${b.map(r => { const o = r.summary.overall, j = r.summary.judge; return `<tr class="click" onclick="location.hash='#run/${r.run_id}'"><td><b>${esc(vname(r))}</b><div class="muted mono">${esc(r.run_id)}</div></td><td>${acc(o.accuracy, o.accuracy_ci)}</td>${splits.map(sp => `<td>${cell(r, "split", sp)}</td>`).join("")}<td>${pct(o.in_top3,0)}</td><td>${o.false_alarm_rate == null ? "–" : pct(o.false_alarm_rate,0)}</td><td>${o.evidence_valid == null ? "–" : pct(o.evidence_valid,0)}</td><td>${o.evidence_table_coverage == null ? "–" : pct(o.evidence_table_coverage,0)}</td><td>${judgeCell(r.summary)}</td><td>$${fmt(o.cost_per_case,4)}</td><td>${fmt(o.latency_s,0)}s</td><td>${fmt(o.steps,1)}</td></tr>`; }).join("") || `<tr><td colspan="13" class="empty">No eval runs yet. Run <span class="mono">python -m src.sop.cli eval --variant P</span>.</td></tr>`}
   </table></div><p class="muted">Judge scores: correctness · evidence · clarity · calibration (1–5), graded against the answer key by Sonnet 5.5 and, for comparison, by GPT-6.2 Sol (another model family). Neither is calibrated against people yet. Table coverage: share of the answer key's evidence tables the investigator queried. Steps: analyses run (P, P+C) or tool calls (A).</p></div>
+  ${v2card}
   <div class="grid g2" style="margin-top:16px">
     <div class="card"><h3>Accuracy against cost per case</h3>${scatter({points: pts("cost_per_case"), xLabel: "USD per case (local Qwen counts as $0)", xFmt: v => "$" + v.toFixed(3)})}</div>
     <div class="card"><h3>Accuracy against latency per case</h3>${scatter({points: pts("latency_s"), xLabel: "seconds per case", xFmt: v => v.toFixed(0) + "s"})}</div>
   </div>
-  <div class="card" style="margin-top:16px"><h3>Accuracy by tier</h3><div class="scroll"><table><tr><th>Variant · model</th>${tiers.map(t => `<th>${t}</th>`).join("")}</tr>
-    ${b.map(r => `<tr><td><b>${esc(vname(r))}</b></td>${tiers.map(t => `<td>${cell(r, "tier", t)}</td>`).join("")}</tr>`).join("")}</table></div>
+  <div class="card" style="margin-top:16px"><h3>Accuracy by tier</h3><div class="scroll"><table><tr><th>Variant · model</th>${(v2 ? [...tiers, "C1", "C2", "C3"] : tiers).map(t => `<th>${t}</th>`).join("")}</tr>
+    ${b.map(r => `<tr><td><b>${esc(vname(r))}</b></td>${(v2 ? [...tiers, "C1", "C2", "C3"] : tiers).map(t => `<td>${cell(r, "tier", t)}</td>`).join("")}</tr>`).join("")}</table></div>
     <p class="muted">T0 no cause · T1 evidence where the gap shows · T2 upstream or disguised · T3 with red herrings.</p></div>
   <div class="card" style="margin-top:16px"><h3>Consistency (repeated runs of the same cases)</h3>
     ${(() => { const cr = e.runs.filter(r => r.status === "ok" && r.consistency && r.consistency.k); return cr.length ? `<table><tr><th>Variant · model</th><th>Run</th><th>Split</th><th>Cases × k</th><th>pass@k</th><th>pass^k</th><th>Mean</th></tr>${cr.map(r => `<tr class="click" onclick="location.hash='#run/${r.run_id}'"><td><b>${esc(r.params.variant)} · ${esc(r.params.model)}</b></td><td class="mono">${esc(r.run_id)}</td><td>${esc(r.params.split || "all")}</td><td>${r.consistency.cases} × ${r.consistency.k}</td><td>${pct(r.consistency.pass_at_k,0)}</td><td>${pct(r.consistency.pass_hat_k,0)}</td><td>${pct(r.consistency.mean,0)}</td></tr>`).join("")}</table><p class="muted">pass@k: right at least once in k runs. pass^k: right every time.</p>` : `<p class="empty">No repeated runs yet. Use <span class="mono">--k 3</span>.</p>`; })()}</div>
-  <div class="card" style="margin-top:16px"><h3>Accuracy by cause category</h3><div class="scroll"><table><tr><th>Variant · model</th>${["none","demand","source","make","deliver","data"].map(t => `<th>${t}</th>`).join("")}</tr>
-    ${b.map(r => `<tr><td><b>${esc(vname(r))}</b></td>${["none","demand","source","make","deliver","data"].map(t => `<td>${cell(r, "category", t)}</td>`).join("")}</tr>`).join("")}</table></div></div>
+  <div class="card" style="margin-top:16px"><h3>Accuracy by cause category</h3><div class="scroll"><table><tr><th>Variant · model</th>${CATS(v2).map(t => `<th>${t}</th>`).join("")}</tr>
+    ${b.map(r => `<tr><td><b>${esc(vname(r))}</b></td>${CATS(v2).map(t => `<td>${cell(r, "category", t)}</td>`).join("")}</tr>`).join("")}</table></div></div>
   <div class="card" style="margin-top:16px"><h3>All eval runs</h3><div class="scroll"><table><tr><th>Run</th><th>Started</th><th>Variant · model</th><th>Label</th><th>Cases</th><th>Accuracy</th><th>Status</th></tr>
-    ${e.runs.map(r => `<tr class="click" onclick="location.hash='#run/${r.run_id}'"><td class="mono">${esc(r.run_id)}</td><td>${esc((r.started_at||"").slice(0,19))}</td><td>${esc(r.params.variant)} · ${esc(r.params.model)}</td><td>${esc(r.params.label || "")}</td><td>${r.overall ? r.overall.n : "–"}</td><td>${r.overall ? pct(r.overall.accuracy,0) : "–"}</td><td>${chip(r.status, r.status === "ok" ? "pass" : r.status === "running" ? "neutral" : "fail")}</td></tr>`).join("")}</table></div></div>`;
+    ${e.runs.filter(r => (r.params.case_set || "v1") === evalSet).map(r => `<tr class="click" onclick="location.hash='#run/${r.run_id}'"><td class="mono">${esc(r.run_id)}</td><td>${esc((r.started_at||"").slice(0,19))}</td><td>${esc(r.params.variant)} · ${esc(r.params.model)}</td><td>${esc(r.params.label || "")}</td><td>${r.overall ? r.overall.n : "–"}</td><td>${r.overall ? pct(r.overall.accuracy,0) : "–"}</td><td>${chip(r.status, r.status === "ok" ? "pass" : r.status === "running" ? "neutral" : "fail")}</td></tr>`).join("")}</table></div></div>`;
 }
+
+const CATS = v2 => v2 ? ["none","demand","forecast","source","make","deliver","data","chronic"] : ["none","demand","source","make","deliver","data"];
 
 function judgeCell(sm) {
   const js = Object.assign({}, sm.judge ? {sonnet: sm.judge} : {}, sm.judges || {});
@@ -347,6 +390,7 @@ function judgeCell(sm) {
 function diagLine(d) {
   if (!d) return `<span class="bad">no valid diagnosis</span>`;
   if (d.no_cause_found || !d.causes.length) return "no cause found";
+  if (d.causes.some(c => c.contribution_pct_points != null)) return d.causes.map(c => `${esc(c.template)} · <span class="mono">${esc(c.entity)}</span> ${fmt(c.contribution_pct_points,1)}pt`).join("<br>");
   const c = d.causes[0]; return `${esc(c.template)} · <span class="mono">${esc(c.entity)}</span>${c.start_week != null ? ` · wk ${c.start_week}` : ""} · ${pct(c.confidence,0)}`;
 }
 
@@ -394,11 +438,12 @@ async function viewTrace(id) {
   const rows = ordered.map(s => { const a = s.attributes; const left = (s.start_ns - t0) / span_ * 100, w = Math.max(0.3, (s.end_ns - s.start_ns) / span_ * 100); const d = detail(a);
     return `<div class="span"><div style="padding-left:${depth[s.span_id]*14}px">${d ? `<span class="tog" onclick="this.closest('.span').classList.toggle('open')">▸</span>` : `<span class="tog"></span>`}<b>${esc(s.name)}</b> <span class="muted">${esc(meta(a))}</span></div><div style="position:relative;height:10px"><div class="bar ${kind(s.name)}" style="position:absolute;left:${left}%;width:${w}%"></div></div><div class="muted" style="text-align:right">${fmt(s.duration_ms/1000,1)}s</div>${d ? `<div class="sp-detail">${d}</div>` : ""}</div>`; }).join("");
   const ak = r && r.answer_key, d = r && r.diagnosis;
-  const truth = ak ? (ak.no_cause ? "No root cause (noise only)" : ak.causes.map(c => `${esc(c.template)} · <span class="mono">${esc(c.entity)}</span> · from week ${c.start_week}<div class="muted">${esc(c.description)}</div>`).join("")) : "–";
+  let truth = ak ? (ak.kind === "chronic" ? chronicAnswer(ak) : ak.no_cause ? "No root cause (noise only)" : ak.causes.map(c => `${esc(c.template)} · <span class="mono">${esc(c.entity)}</span> · from week ${c.start_week}<div class="muted">${esc(c.description)}</div>`).join("")) : "–";
+  if (ak && ak.kind === "incident") truth += `<div class="kv" style="margin-top:8px"><b>Background</b><span>${bgList(ak)}</span><b>Solvability</b><span>${esc(ak.solvability)} (SNR ${fmt(ak.snr,2)})</span></div>`;
   return `<p><a href="${r ? `#run/${r.run_id}` : "#evals"}">← Run</a> · ${r ? `<a href="#case/${r.case_id}">case ${esc(r.case_id)}</a>` : ""}</p>
   <div class="row"><h2>Trace</h2><span class="mono muted">${esc(id)}</span>${r ? chip(r.variant + " · " + r.model, "neutral") : ""}${r ? (r.correct ? chip("correct", "pass") : chip("wrong", "fail")) : ""}</div>
   ${r ? `<div class="cmp" style="margin:14px 0"><div class="card answer"><h3>True answer</h3>${truth}</div>
-    <div class="card"><h3>Diagnosis given</h3>${d ? `${d.no_cause_found ? "<p><b>No cause found.</b></p>" : d.causes.map((c,i) => `<div style="margin-bottom:6px">${i+1}. <b>${esc(c.template)}</b> · <span class="mono">${esc(c.entity)}</span>${c.start_week != null ? ` · wk ${c.start_week}` : ""} · ${pct(c.confidence,0)}<div class="muted">${esc(c.explanation)}</div></div>`).join("")}<p>${esc(d.narrative)}</p>
+    <div class="card"><h3>Diagnosis given</h3>${d ? `${d.no_cause_found ? "<p><b>No cause found.</b></p>" : d.causes.map((c,i) => `<div style="margin-bottom:6px">${i+1}. <b>${esc(c.template)}</b> · <span class="mono">${esc(c.entity)}</span>${c.start_week != null ? ` · wk ${c.start_week}` : ""}${c.contribution_pct_points != null ? ` · ${fmt(c.contribution_pct_points,1)} points` : ""} · ${pct(c.confidence,0)}<div class="muted">${esc(c.explanation)}</div></div>`).join("")}<p>${esc(d.narrative)}</p>
       ${d.evidence && d.evidence.length ? `<details><summary>Evidence cited (${d.evidence.length})</summary>${d.evidence.map(e => `<div style="margin-top:6px">${esc(e.finding)}<pre>${esc(e.sql)}</pre></div>`).join("")}</details>` : ""}` : `<p class="bad">No valid diagnosis.</p>`}
       ${r.judge ? Object.entries(r.judge.judge_by || {sonnet: r.judge}).filter(([k, j]) => j && j.correctness != null).map(([k, j]) => `<p class="muted"><b>Judge ${esc(k)}:</b> correctness ${j.correctness}, evidence ${j.evidence}, clarity ${j.clarity}, calibration ${j.calibration}. ${esc(j.comment || "")}</p>`).join("") : ""}
       <details><summary>Score detail</summary><pre>${esc(JSON.stringify(r.score, null, 2))}</pre></details></div></div>` : ""}

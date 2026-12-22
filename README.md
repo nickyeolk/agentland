@@ -24,6 +24,11 @@ python -m src.sop.cli gate        # regression gate: the deterministic pipeline 
 python -m src.sop.cli eval --variant A --model qwen --split dev     # run the agent on the dev cases
 python -m src.sop.cli eval --variant P+C --model sonnet --judge     # pipeline + critic, graded by the judge
 python -m src.sop.cli serve       # cases, evaluations, traces and Agent Ops at http://127.0.0.1:8100
+
+# phase 4: case set v2 (realistic forecast error, chronic forecast-error questions, new causes)
+python -m src.sop.cli all --set v2                               # generate, build and check 47 v2 cases
+python -m src.sop.cli eval --set v2 --variant A --model sonnet   # any variant and model, as above
+python -m src.sop.cli rescore <run_ids>                          # re-score stored results after an answer-key fix
 ```
 
 Variants: `P` (fixed variance tree), `P+C` (the tree plus an LLM critic), `A` (tool-using agent).
@@ -31,7 +36,7 @@ Models: `none`, `qwen`, `qwen-fast`, `sonnet`, `haiku`. Results so far: [docs/so
 
 - Design: [docs/sop_investigator_plan.md](docs/sop_investigator_plan.md)
 - Decisions: [docs/decisions.md](docs/decisions.md)
-- Code: `sim/` (simulator), `src/sop/` (lab), case manifests in `cases/sop/`; built data goes to `data/` (not in git)
+- Code: `sim/` (simulator), `src/sop/` (lab), case manifests in `cases/sop/` (v1) and `cases/sop_v2/` (v2); built data goes to `data/` (not in git)
 
 ## Quick Start
 

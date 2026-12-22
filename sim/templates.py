@@ -30,6 +30,9 @@ class Template:
     apply: Callable[[Scenario, Company, dict], None]
     entity: Callable[[dict], str]
     base_tier: str  # T1 (evidence where the gap shows) or T2 (upstream / disguised)
+    # Optional: edits applied to BOTH twins before the cause (for example, the planned promotion whose uplift
+    # then misses). Without it, the counterfactual would lack the context the cause acts on.
+    prepare: Callable[[Scenario, Company, dict], None] | None = None
 
 
 # -- demand -----------------------------------------------------------------------------------
@@ -214,6 +217,54 @@ def _safety_apply(sc, co, p):
         )
 
 
+# -- phase 4 incident causes (ADR-027) -------------------------------------------------------------
+
+
+def _competitor_sample(rng, co):
+    region = int(rng.integers(len(REGIONS)))
+    custs = [k for k in range(co.K) if co.customer_region[k] == region]
+    return {"family": int(rng.integers(len(FAMILIES))), "region": region,
+            "start_week": int(rng.choice([94, 95, 96])), "loss": float(rng.choice([0.3, 0.4])),
+            "customer_factor": {str(k): float(rng.uniform(0.5, 1.5)) for k in custs}}
+
+
+def _competitor_apply(sc, co, p):
+    """A competitor's launch takes share from most customers of one family in one region, ramping over 3 weeks."""
+    cols = np.where(co.product_family == p["family"])[0]
+    T = sc.demand_mult.shape[0]
+    for k, f in p["customer_factor"].items():
+        for i, w in enumerate(range(p["start_week"], T)):
+            ramp = min(1.0, (i + 1) / 3)
+            sc.demand_mult[w, int(k), cols] *= max(0.0, 1 - p["loss"] * f * ramp)
+
+
+def _promo_miss_sample(rng, co):
+    return {"family": int(rng.integers(len(FAMILIES))), "region": int(rng.integers(len(REGIONS))),
+            "start_week": int(rng.choice([100, 101])), "expected": 0.4, "actual": float(rng.choice([0.0, 0.05]))}
+
+
+def _promo_miss_prepare(sc, co, p):
+    sc.extra_promos.append({"start_week": p["start_week"], "weeks": 2, "family": p["family"], "region": p["region"],
+                            "uplift": p["expected"], "actual": p["expected"], "_incident": True})
+
+
+def _promo_miss_apply(sc, co, p):
+    for e in sc.extra_promos:
+        if e.get("_incident"):
+            e["actual"] = p["actual"]
+
+
+def _sandbag_incident_sample(rng, co):
+    return {"family": int(rng.integers(len(FAMILIES))), "region": int(rng.integers(len(REGIONS))),
+            "start_week": 96, "cut": float(rng.choice([0.25, 0.3, 0.35]))}
+
+
+def _sandbag_incident_apply(sc, co, p):
+    cols = co.product_family == p["family"]
+    for c in range(p["start_week"], sc.forecast_mult.shape[0], 4):
+        sc.forecast_mult[c][p["region"], cols] *= 1 - p["cut"]
+
+
 TEMPLATES: dict[str, Template] = {
     t.name: t
     for t in [
@@ -287,8 +338,33 @@ TEMPLATES: dict[str, Template] = {
             _safety_sample, _safety_apply,
             lambda p: FAMILIES[p["family"]], "T2",
         ),
+        Template(
+            "competitor_entry", "demand",
+            "A competitor's launch took share across most customers of one family in one region.",
+            ("sales_orders", "customers"),
+            _competitor_sample, _competitor_apply,
+            lambda p: f"{FAMILIES[p['family']]}/{REGIONS[p['region']]}", "T2",
+        ),
+        Template(
+            "promo_uplift_miss", "forecast",
+            "A planned promotion in the alert weeks delivered far less uplift than planning assumed.",
+            ("promotions", "sales_orders", "forecast"),
+            _promo_miss_sample, _promo_miss_apply,
+            lambda p: f"{FAMILIES[p['family']]}/{REGIONS[p['region']]}", "T1",
+            prepare=_promo_miss_prepare,
+        ),
+        Template(
+            "sales_sandbagging", "forecast",
+            "Sales cut the final forecast for one family in one region well below the statistical forecast.",
+            ("forecast", "forecast_statistical", "sales_orders", "inventory"),
+            _sandbag_incident_sample, _sandbag_incident_apply,
+            lambda p: f"{FAMILIES[p['family']]}/{REGIONS[p['region']]}", "T1",
+        ),
     ]
 }
+V1_TEMPLATES = ("forecast_bias", "promo_pull_forward", "lost_customer", "supplier_delay", "quality_hold",
+                "line_downtime", "labour_shortage", "lane_disruption", "master_data_lead_time", "safety_stock_cut")
+V2_TEMPLATES = ("competitor_entry", "promo_uplift_miss", "sales_sandbagging")
 
 
 def entity_label(template: str, params: dict, co: Company) -> str:

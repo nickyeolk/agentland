@@ -1,0 +1,29 @@
+{
+  "case_id": "sop2-chronic-013",
+  "seed": 1901535540,
+  "tier": "C1",
+  "split": "held_out",
+  "interventions": [],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "chronic",
+  "background": [
+    {
+      "driver": "seasonality_not_modelled",
+      "params": {
+        "family": 0,
+        "planned_amp": 0.0
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": null
+}

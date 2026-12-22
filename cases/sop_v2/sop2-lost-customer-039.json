@@ -1,0 +1,38 @@
+{
+  "case_id": "sop2-lost-customer-039",
+  "seed": 1159178167,
+  "tier": "T2",
+  "split": "test",
+  "interventions": [
+    {
+      "template": "lost_customer",
+      "params": {
+        "customer": 21,
+        "start_week": 95,
+        "remaining_share": 0.8
+      }
+    }
+  ],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "incident",
+  "background": [
+    {
+      "driver": "sales_sandbagging",
+      "params": {
+        "region": 0,
+        "cut": 0.3
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": "not_detectable"
+}

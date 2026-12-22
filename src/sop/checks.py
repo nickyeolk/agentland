@@ -23,8 +23,8 @@ from sim.cases import (
     run_twins,
 )
 from sim.company import FAMILIES, REGIONS
-from sim.templates import TEMPLATES
-from src.sop import CASES_DATA_DIR, REPORTS_DIR
+from sim.templates import TEMPLATES, V1_TEMPLATES
+from src.sop import CASES_DATA_DIR, CASES_V2_DATA_DIR, REPORTS_DIR
 from src.sop.registry import Registry
 from src.sop.tools import AccessDenied, ObservedDB
 
@@ -39,9 +39,9 @@ BANDS = {
 }
 
 
-def _check_determinism(manifests: list[Manifest], recorded: dict[str, str], rewriter=None):
+def _check_determinism(manifests: list[Manifest], recorded: dict[str, str], rewriter=None, presampled: bool = False):
     detail = []
-    sample = [m for m in manifests if m.tier in ("T0", "T2", "T3")][:3]
+    sample = manifests if presampled else [m for m in manifests if m.tier in ("T0", "T2", "T3")][:3]
     with tempfile.TemporaryDirectory() as d:
         for m in sample:
             a = build_case(m, Path(d) / "a", rewrite_documents=rewriter)["fingerprint"]
@@ -172,8 +172,11 @@ def _cause_case_checks(manifests: list[Manifest], case_root: Path):
     return results
 
 
+V1_ONLY = "case_id NOT LIKE 'sop2-%'"
+
+
 def _check_separation(reg: Registry):
-    rows = reg.query("SELECT tier, alert FROM cases")
+    rows = reg.query(f"SELECT tier, alert FROM cases WHERE {V1_ONLY}")
     t0 = [abs(json.loads(r["alert"])["gap_pct"]) for r in rows if r["tier"] == "T0"]
     cause = [abs(json.loads(r["alert"])["gap_pct"]) for r in rows if r["tier"] != "T0"]
     if not t0 or not cause:
@@ -185,8 +188,8 @@ def _check_separation(reg: Registry):
             + (" (overlap: some no-cause gaps are as large as the smallest cause gaps)" if overlap else ""), detail)
 
 
-def _check_leakage(reg: Registry):
-    rows = reg.query("SELECT case_id, leaks FROM cases")
+def _check_leakage(reg: Registry, where: str = V1_ONLY):
+    rows = reg.query(f"SELECT case_id, leaks FROM cases WHERE {where}")
     leaks = {r["case_id"]: json.loads(r["leaks"]) for r in rows if json.loads(r["leaks"])}
     return ("pass" if not leaks else "fail",
             f"{len(rows) - len(leaks)}/{len(rows)} cases have no document that states the answer", leaks)
@@ -200,7 +203,7 @@ def _check_splits(manifests: list[Manifest]):
         detail[tpl][m.split] += 1
         if (tpl in HELD_OUT_TEMPLATES) != (m.split == "held_out"):
             bad.append(m.case_id)
-    active = [t for t in TEMPLATES if t not in INACTIVE_TEMPLATES]
+    active = [t for t in V1_TEMPLATES if t not in INACTIVE_TEMPLATES]
     missing = [t for t in active if t not in detail]
     status = "fail" if bad or missing else "pass"
     return status, (f"{len(active)} active templates, {len(INACTIVE_TEMPLATES)} inactive; held-out templates "
@@ -231,4 +234,68 @@ def run_all(reg: Registry, run_id: str, manifests: list[Manifest], case_root: Pa
     report = {"run_id": run_id, "checks": out}
     (REPORTS_DIR / f"validation-{run_id}.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
     (REPORTS_DIR / "validation-latest.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
+    return out
+
+
+
+# -- phase 4: case set v2 (ADR-029) ------------------------------------------------------------------
+
+
+def run_v2(reg: Registry, run_id: str, manifests: list[Manifest], case_root: Path = CASES_V2_DATA_DIR) -> list[dict]:
+    from sim.analysis import forecast_error
+    from sim.cases_v2 import CHRONIC_WEEKS, chronic_attribution
+    from sim.drivers import HELD_OUT_DRIVERS
+
+    recorded = {r["case_id"]: r["fingerprint"] for r in reg.query("SELECT case_id, fingerprint FROM cases")}
+    results: list[tuple] = []
+    sample = [m for m in manifests if m.kind == "chronic"][:1] + [m for m in manifests if m.tier == "T0"][:1] + \
+        [m for m in manifests if m.interventions][:1]
+    results.append(("v2_determinism", *_check_determinism(sample, recorded, presampled=True)))
+    results.append(("v2_twin_identity_no_cause", *_check_twin_identity(manifests)))
+    first = sorted(case_root.iterdir())[0]
+    results.append(("v2_access_boundary", *_check_access_boundary(first)))
+
+    # incident cases: material where they should be, labels consistent with the signal-to-noise ratio
+    rows, bad = [], []
+    for m in [m for m in manifests if m.interventions]:
+        tw = run_twins(m)
+        row = {"case_id": m.case_id, "label": m.solvability, "snr": round(tw["snr"], 2),
+               "material": is_material(tw), "metric": tw["alert"]["metric"], "gap_pct": round(tw["alert_gap"] * 100, 1),
+               "explained_share": round(tw["explained_share"], 2)}
+        ok = (m.solvability == "not_detectable" and tw["snr"] < 1) or \
+             (m.solvability in ("solvable", "marginal", "ambiguous") and row["material"])
+        row["ok"] = ok
+        rows.append(row)
+        if not ok:
+            bad.append(m.case_id)
+    results.append(("v2_incident_labels", "pass" if not bad else "fail",
+                    f"{len(rows) - len(bad)}/{len(rows)} incident cases are material (or undetectable, as labelled); "
+                    f"{sum(r['metric'] == 'orders_vs_sales_plan' for r in rows)} raise an over-plan alert", rows))
+
+    # chronic cases: contributions add up; error in a realistic band; held-out driver only in held_out
+    rows, bad = [], []
+    for m in [m for m in manifests if m.kind == "chronic"]:
+        at = chronic_attribution(m)
+        fe = forecast_error(at["company"], at["full"], *CHRONIC_WEEKS)
+        gap = abs(sum(at["contributions"]) - (at["total"] - at["floor"]))
+        held = any(b["driver"] in HELD_OUT_DRIVERS for b in m.background)
+        row = {"case_id": m.case_id, "total_pct": round(at["total"] * 100, 1), "floor_pct": round(at["floor"] * 100, 1),
+               "contributions": [round(c * 100, 1) for c in at["contributions"]], "additivity_error": round(gap, 6),
+               "bias_pct": round(fe["bias"] * 100, 1), "held_out_ok": held == (m.split == "held_out")}
+        row["ok"] = gap < 1e-9 and row["held_out_ok"] and 0.05 <= at["total"] <= 0.35
+        rows.append(row)
+        if not row["ok"]:
+            bad.append(m.case_id)
+    totals = [r["total_pct"] for r in rows]
+    results.append(("v2_chronic_attribution", "pass" if not bad else "fail",
+                    f"{len(rows) - len(bad)}/{len(rows)} chronic cases: contributions add up to total minus floor; "
+                    f"WMAPE {min(totals):.1f}-{max(totals):.1f}% (floor about {rows[0]['floor_pct']}%)", rows))
+    results.append(("v2_document_leakage", *_check_leakage(reg, "case_id LIKE 'sop2-%'")))
+    out = []
+    for name, status, summary, detail in results:
+        reg.record_check(run_id, name, status, summary, detail)
+        out.append({"name": name, "status": status, "summary": summary, "detail": detail})
+    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    (REPORTS_DIR / f"validation-{run_id}.json").write_text(json.dumps({"run_id": run_id, "checks": out}, indent=2,
+                                                                      default=str), encoding="utf-8")
     return out

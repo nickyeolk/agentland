@@ -18,7 +18,7 @@ from pathlib import Path
 
 from sim import SIM_VERSION
 from src.llm.openai_compat import ChatClient, load_providers
-from src.sop import CASES_DATA_DIR, REPORTS_DIR
+from src.sop import CASE_SETS, REPORTS_DIR
 from src.sop.contract import Diagnosis
 from src.sop.investigators.agent import PROMPT_VERSION, investigate_agent
 from src.sop.investigators.base import Budget, Investigation, llm, parse_json
@@ -64,7 +64,15 @@ def make_client(alias: str, reg: Registry | None) -> ChatClient | None:
 
 
 def load_cases(split: str | None = None, tier: str | None = None, ids: list[str] | None = None,
-               root: Path = CASES_DATA_DIR) -> list[dict]:
+               root: Path | None = None, case_set: str | None = None) -> list[dict]:
+    if root is None:
+        if case_set is None and ids and all(i.startswith("sop2-") for i in ids):
+            case_set = "v2"
+        root = CASE_SETS[case_set or "v1"][1] if case_set != "all" else None
+    if root is None:  # every set (used to find cases by id)
+        return [c for cs in CASE_SETS for c in load_cases(split, tier, ids, case_set=cs)]
+    if not root.exists():
+        return []
     out = []
     for d in sorted(p for p in root.iterdir() if (p / "internal.sqlite").exists()):
         con = sqlite3.connect(f"file:{(d / 'internal.sqlite').as_posix()}?mode=ro", uri=True)
@@ -78,8 +86,11 @@ def load_cases(split: str | None = None, tier: str | None = None, ids: list[str]
         if ids and m["case_id"] not in ids:
             continue
         key = ak["causes"][0] if ak["causes"] else None
+        kind = ak.get("kind", "incident")
         out.append({"case_id": m["case_id"], "dir": d, "split": m["split"], "tier": m["tier"],
-                    "category": key["category"] if key else "none", "template": key["template"] if key else "none",
+                    "category": ("chronic" if kind == "chronic" else key["category"]) if key else "none",
+                    "template": key["template"] if key else "none", "kind": kind,
+                    "solvability": ak.get("solvability") or "solvable", "case_set": m.get("case_set", "v1"),
                     "answer_key": ak})
     return out
 
@@ -103,7 +114,10 @@ def investigator(variant: str, alias: str, client: ChatClient | None, budget: di
 
 JUDGE_PROMPT = """You grade the written explanation an S&OP root-cause investigator produced. You are given the true
 answer (from the simulator) and the investigator's diagnosis. Score 1-5 on each:
-- correctness: does the narrative identify the true cause (or correctly say there is none)?
+- correctness: does the narrative identify the true cause (or correctly say there is none)? For a chronic
+  forecast-error question: does it name the true drivers and size them roughly right? Background drivers listed in the
+  true answer are the usual error, not the answer; mentioning them is fine. If the true answer is marked
+  not_detectable, "within normal variation" is correct; if ambiguous, an accepted alternative is correct.
 - evidence: are the claims backed by specific numbers from the data?
 - clarity: could a planner act on it in an S&OP meeting?
 - calibration: is the stated confidence honest, given whether it is right?
@@ -113,10 +127,20 @@ Reply with JSON: {"correctness": n, "evidence": n, "clarity": n, "calibration": 
 def judge(client: ChatClient, inv: Investigation, case: dict, run_id: str) -> dict | None:
     if inv.diagnosis is None:
         return None
-    payload = {"true_answer": {k: case["answer_key"][k] for k in ("no_cause", "alert_gap_pct")} |
-               {"causes": [{k: c[k] for k in ("template", "category", "entity", "start_week", "description")}
-                           for c in case["answer_key"]["causes"]]},
-               "diagnosis": inv.diagnosis.model_dump()}
+    ak = case["answer_key"]
+    fields = ("template", "category", "entity", "start_week", "description", "contribution_pct_points")
+    true = {"causes": [{k: c.get(k) for k in fields if c.get(k) is not None} for c in ak["causes"]]}
+    if ak.get("kind") == "chronic":
+        true |= {"question": "chronic forecast error", "total_error_pct": ak["total_error_pct"],
+                 "noise_floor_pct": ak["noise_floor_pct"]}
+    else:
+        true |= {k: ak[k] for k in ("no_cause", "alert_gap_pct")}
+        if ak.get("background"):
+            true["background_drivers_not_the_answer"] = ak["background"]
+        if ak.get("solvability") in ("ambiguous", "not_detectable"):
+            true["solvability"] = ak["solvability"]
+            true["accepted_alternatives"] = ak.get("accepted_alternatives")
+    payload = {"true_answer": true, "diagnosis": inv.diagnosis.model_dump()}
     r = llm(client, inv, [{"role": "system", "content": JUDGE_PROMPT},
                           {"role": "user", "content": json.dumps(payload, default=str)}],
             purpose="judge", run_id=run_id, max_tokens=800)
@@ -130,7 +154,7 @@ def rejudge(reg: Registry, run_id: str, judge_alias: str, workers: int = 6) -> d
     """
     client = make_client(judge_alias, reg)
     rows = reg.query("SELECT case_id, rep, diagnosis, judge FROM results WHERE run_id=?", (run_id,))
-    cases = {c["case_id"]: c for c in load_cases()}
+    cases = {c["case_id"]: c for c in load_cases(case_set="all")}
 
     def one(row):
         if not row["diagnosis"] or row["case_id"] not in cases:
@@ -190,6 +214,7 @@ def run_one(reg: Registry, run_id: str, variant: str, alias: str, fn: Callable, 
     row = {
         "run_id": run_id, "case_id": case["case_id"], "rep": rep, "variant": variant, "model": alias,
         "split": case["split"], "tier": case["tier"], "category": case["category"], "template": case["template"],
+        "kind": case.get("kind", "incident"), "solvability": case.get("solvability", "solvable"),
         "trace_id": inv.trace_id, "correct": int(sc["correct"]), "partial": sc["partial"], "score": sc,
         "diagnosis": inv.diagnosis.model_dump() if inv.diagnosis else None, "steps": inv.steps,
         "llm_calls": inv.usage.llm_calls, "prompt_tokens": inv.usage.prompt_tokens,
@@ -203,11 +228,13 @@ def run_one(reg: Registry, run_id: str, variant: str, alias: str, fn: Callable, 
 
 def run_eval(reg: Registry, *, variant: str, model: str = "none", split: str | None = None, tier: str | None = None,
              ids: list[str] | None = None, k: int = 1, workers: int = 6, budget: dict | None = None,
-             with_judge: bool = False, label: str | None = None, progress: Callable[[str], None] = print) -> dict:
-    cases = load_cases(split, tier, ids)
+             with_judge: bool = False, label: str | None = None, progress: Callable[[str], None] = print,
+             case_set: str = "v1") -> dict:
+    cases = load_cases(split, tier, ids, case_set=case_set)
     if not cases:
         raise ValueError("no cases match; build them first (python -m src.sop.cli all)")
-    run_id = reg.start_run("eval", {"variant": variant, "model": model, "split": split, "tier": tier, "k": k,
+    run_id = reg.start_run("eval", {"variant": variant, "model": model, "case_set": case_set, "split": split,
+                                    "tier": tier, "k": k,
                                     "cases": len(cases), "prompt_version": PROMPT_VERSION, "label": label,
                                     "budget": budget, "judge": with_judge})
     client = make_client(model, reg)
@@ -259,7 +286,7 @@ def retry_errors(reg: Registry, run_id: str, workers: int = 6, progress: Callabl
     params = json.loads(reg.query("SELECT params FROM runs WHERE run_id=?", (run_id,))[0]["params"])
     failed = reg.query("SELECT case_id, rep FROM results WHERE run_id=? AND error IS NOT NULL", (run_id,))
     if failed:
-        cases = {c["case_id"]: c for c in load_cases(ids=[f["case_id"] for f in failed])}
+        cases = {c["case_id"]: c for c in load_cases(ids=[f["case_id"] for f in failed], case_set="all")}
         variant, alias = params["variant"], params["model"]
         client = make_client(alias, reg)
         judge_client = make_client(JUDGE_MODEL, reg) if params.get("judge") else None
@@ -288,9 +315,36 @@ def refinalise(reg: Registry, run_id: str) -> dict:
             r["judge"] = r["judge"]["judge_by"].get(JUDGE_MODEL)
     old = json.loads(reg.query("SELECT summary FROM runs WHERE run_id=?", (run_id,))[0]["summary"] or "{}")
     summary = finalise(reg, run_id, rows, params["variant"], params["model"], bool(params.get("judge")))
-    for keep in ("retried_after_error", "judges"):
+    for keep in ("retried_after_error", "judges", "rescored"):
         if keep in old:
             summary[keep] = old[keep]
+    with reg._con() as con:
+        con.execute("UPDATE runs SET summary=? WHERE run_id=?", (json.dumps(summary, default=str), run_id))
+    return summary
+
+
+def rescore(reg: Registry, run_id: str) -> dict:
+    """Re-score a run's stored diagnoses against the current answer keys (after an answer-key fix), without
+    re-running any investigation. Trajectory metrics need the run's queries, so they are kept from the original
+    scoring; everything the answer key decides is recomputed. The run summary is rebuilt and records the rescore."""
+    rows = reg.query("SELECT case_id, rep, diagnosis, score FROM results WHERE run_id=?", (run_id,))
+    cases = {c["case_id"]: c for c in load_cases(ids=sorted({r["case_id"] for r in rows}), case_set="all")}
+    changed = []
+    with reg._con() as con:
+        for r in rows:
+            case = cases.get(r["case_id"])
+            if case is None:
+                continue
+            old = json.loads(r["score"] or "{}")
+            diag = _load_diagnosis(r["diagnosis"]) if r["diagnosis"] else None
+            new = {**old, **score(diag, case["answer_key"], case["dir"])}
+            if bool(new["correct"]) != bool(old.get("correct")):
+                changed.append({"case_id": r["case_id"], "rep": r["rep"], "now_correct": bool(new["correct"])})
+            con.execute("UPDATE results SET score=?, correct=?, partial=? WHERE run_id=? AND case_id=? AND rep=?",
+                        (json.dumps(new, default=str), int(new["correct"]), new["partial"], run_id, r["case_id"],
+                         r["rep"]))
+    summary = refinalise(reg, run_id)
+    summary["rescored"] = {"changed": changed}
     with reg._con() as con:
         con.execute("UPDATE runs SET summary=? WHERE run_id=?", (json.dumps(summary, default=str), run_id))
     return summary

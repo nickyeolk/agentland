@@ -1,0 +1,58 @@
+{
+  "case_id": "sop2-forecast-bias-027",
+  "seed": 839983658,
+  "tier": "T1",
+  "split": "test",
+  "interventions": [
+    {
+      "template": "forecast_bias",
+      "params": {
+        "family": 1,
+        "region": 2,
+        "start_week": 96,
+        "bias": 0.4
+      }
+    }
+  ],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "incident",
+  "background": [
+    {
+      "driver": "promo_uplift_miss",
+      "params": {
+        "family": 3,
+        "expected": 0.3,
+        "actual": 0.9,
+        "weeks": [
+          7,
+          13,
+          19,
+          25,
+          31,
+          37,
+          43,
+          49,
+          55,
+          61,
+          67,
+          73,
+          79,
+          85,
+          91,
+          97
+        ]
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": "solvable"
+}

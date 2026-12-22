@@ -33,6 +33,12 @@ FORBIDDEN_PHRASES = [
     "stopped ordering",
     "safety stock was removed",
     "red herring",
+    "sandbag",
+    "took share",
+    "taking share",
+    "uplift was lower",
+    "uplift fell short",
+    "seasonality is missing",
 ]
 
 
@@ -110,6 +116,21 @@ def hint_documents(template: str, p: dict, co: Company) -> list[tuple[int, str, 
                  "CHG-2291 completed: material master import",
                  "Change CHG-2291 is complete: bulk update of material master records from the supplier "
                  "catalogue import. Please raise a ticket if you notice anything unexpected.")]
+    if template == "competitor_entry":
+        return [(p["start_week"] - 1, "news", "Retail Weekly",
+                 f"New value brand arrives in {reg.title()} {fam.lower()} aisles",
+                 f"A national discounter's own-label {fam.lower()} range went on shelf across the "
+                 f"{reg.title()} region this week, priced well below the leading brands.")]
+    if template == "promo_uplift_miss":
+        return [(p["start_week"] + 1, "email", "Trade Marketing",
+                 f"{fam} promotion in {reg}: first readout",
+                 f"Store checks for the {fam} promotion in {reg} found the display material missing in many "
+                 f"outlets and the feature ad ran late. Full sell-out data next week.")]
+    if template == "sales_sandbagging":
+        return [(p["start_week"] - 1, "email", f"Sales Manager {reg}",
+                 f"{fam} consensus input for {reg}",
+                 f"For {fam} in {reg} we are submitting a cautious view for the next cycles. Targets for the "
+                 f"half are set from this cycle's consensus, so I'd rather we commit to numbers we can beat.")]
     if template == "safety_stock_cut":
         return [(p["start_week"], "email", "Supply Planning",
                  "Working capital initiative",
@@ -177,3 +198,30 @@ def cycle_summary_text(cycle_week: int, kpis: dict) -> dict:
             f"Fill rate {fill * 100:.1f}%. Consensus forecast for the coming cycle approved. "
             f"Actions: continue monitoring regional service levels.")
     return {"cycle_week": cycle_week, "text": text}
+
+
+def driver_documents(name: str, p: dict, co: Company) -> list[tuple[int, str, str, str, str]]:
+    """Hint documents for structural drivers (phase 4). Suggestive, never quantified."""
+    if name == "optimistic_override":
+        fam = FAMILIES[p["family"]]
+        return [(10, "email", "Sales Director", f"{fam} growth ambition",
+                 f"The board expects {fam} to be our growth engine this year. I want the consensus to reflect our "
+                 f"ambition, not just last quarter's run rate."),
+                (62, "sop_minutes", "S&OP Coordinator", f"{fam} consensus discussion",
+                 f"Sales again asked to keep the {fam} numbers above the statistical proposal. Agreed for this cycle.")]
+    if name == "sales_sandbagging":
+        reg = REGIONS[p["region"]]
+        return [(6, "email", f"Sales Manager {reg}", "Consensus input",
+                 f"Reminder to the {reg} team: quarterly targets are set from the consensus forecast. Keep the input "
+                 f"realistic and achievable.")]
+    if name == "unplanned_local_promos":
+        reg = REGIONS[p["region"]]
+        return [(40, "news", "Retail Weekly", f"Regional chains in the {reg.title()} region step up in-store deals",
+                 f"Mid-sized grocery chains in the {reg.title()} region are running more short-notice multi-buy "
+                 f"offers to compete with discounters, often arranged directly with store managers.")]
+    if name == "promo_uplift_miss":
+        fam = FAMILIES[p["family"]]
+        return [(30, "email", "Trade Marketing", f"{fam} promotion programme",
+                 f"The {fam} promotion programme continues every six weeks in all regions. Post-event reviews are "
+                 f"still outstanding for most events; planning keeps the standard uplift assumption.")]
+    return []

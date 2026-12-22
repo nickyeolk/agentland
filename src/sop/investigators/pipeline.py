@@ -23,12 +23,17 @@ from src.sop.investigators.tools import AuditedDB
 from src.sop.tracing import current_trace_id, set_attrs, tracer
 
 DEMAND_ANALYSES = ("forecast_revisions", "order_pattern", "customer_mix")
+CHRONIC_TREE = ("error_overview", "forecast_value_added", "promotion_weeks", "customer_spikes")
 SUPPLY_ANALYSES = ("production_vs_plan", "line_hours", "supplier_otd", "qc_holds", "master_data_changes")
+
+
+def _library(ctx: A.Ctx) -> dict:
+    return A.CHRONIC_LIBRARY if ctx.kind == "chronic" else A.LIBRARY
 
 
 def _run(ctx: A.Ctx, inv: Investigation, name: str, results: dict) -> dict:
     with tracer().start_as_current_span(f"analysis.{name}") as span:
-        out = A.LIBRARY[name](ctx)
+        out = _library(ctx)[name](ctx)
         set_attrs(span, **{"analysis.output": json.dumps(out, default=str)[:3000]})
     inv.steps += 1
     results[name] = out
@@ -124,7 +129,82 @@ def _supply_rules(ctx: A.Ctx, r: dict) -> list[tuple[float, Cause, Evidence]]:
     return out
 
 
+def chronic_tree(ctx: A.Ctx, inv: Investigation) -> tuple[Diagnosis, dict]:
+    """Phase 4 (ADR-030): a fixed forecast-error breakdown. It checks overrides (by region and by family), planned
+    promotions and unplanned customer spikes, sizes each finding by the error it would remove, and calls the rest
+    the noise floor. It has no check for seasonality, which nobody on the team had seen go wrong (held out)."""
+    r: dict = {}
+    for name in CHRONIC_TREE:
+        _run(ctx, inv, name, r)
+    ov, fva, pw, cs = (r[n] for n in CHRONIC_TREE)
+    found: list[tuple[float, Cause, Evidence]] = []
+    lag = "f.cycle_week = ((f.week - 1) / 4) * 4"
+    for reg, d in fva["by_region"].items():
+        if d["override_bias_pct"] <= -10:
+            pts = max(d["points_if_statistical_used"], 0.0)
+            found.append((pts, Cause(
+                category="forecast", template="sales_sandbagging", entity=reg, confidence=0.8,
+                contribution_pct_points=round(pts, 1),
+                explanation=f"In {reg} the final forecast sits {d['override_bias_pct']}% below the statistical one, "
+                            f"every cycle; using the statistical forecast would remove {pts:.1f} points of error."),
+                Evidence(sql=f"SELECT f.region, SUM(f.forecast_qty) AS final_qty, (SELECT SUM(s.forecast_qty) FROM "
+                             f"forecast_statistical s WHERE s.region=f.region AND s.week BETWEEN {ctx.first_week} AND "
+                             f"{ctx.last_week} AND s.cycle_week = ((s.week - 1) / 4) * 4) AS stat_qty FROM forecast f "
+                             f"WHERE f.region='{reg}' AND f.week BETWEEN {ctx.first_week} AND {ctx.last_week} AND {lag} "
+                             f"GROUP BY f.region", finding=f"{reg}: final forecast below statistical.")))
+    for fam, d in fva["by_family"].items():
+        if d["override_bias_pct"] >= 10:
+            pts = max(d["points_if_statistical_used"], 0.0)
+            found.append((pts, Cause(
+                category="forecast", template="optimistic_override", entity=fam, confidence=0.8,
+                contribution_pct_points=round(pts, 1),
+                explanation=f"For {fam} the final forecast sits {d['override_bias_pct']}% above the statistical one; "
+                            f"using the statistical forecast would remove {pts:.1f} points of error."),
+                Evidence(sql=f"SELECT p.family, SUM(f.forecast_qty) FROM forecast f JOIN products p ON "
+                             f"p.product=f.product WHERE p.family='{fam}' AND f.week BETWEEN {ctx.first_week} AND "
+                             f"{ctx.last_week} AND {lag} GROUP BY p.family", finding=f"{fam}: final above statistical.")))
+    for fam, d in pw.items():
+        # sized over the promotion windows (ADR-033): a wrong uplift also brings a stock-up before and a dip after
+        pts = d.get("points_caused_by_promotions") or 0
+        if abs(d.get("implied_uplift_vs_planned") or 0) >= 0.12 and pts >= 0.3:
+            found.append((pts, Cause(
+                category="forecast", template="promo_uplift_miss", entity=fam, confidence=0.7,
+                contribution_pct_points=round(pts, 1),
+                explanation=f"In {fam}'s {d['promotion_weeks']} planned promotion weeks, orders ran "
+                            f"{d['implied_uplift_vs_planned']:+.0%} against the forecast compared with normal weeks."),
+                Evidence(sql=f"SELECT start_week, end_week, region, expected_uplift_pct FROM promotions WHERE "
+                             f"family='{fam}'", finding=f"{fam}: promotions miss their planned uplift.")))
+    counts = {reg: sum(v.values()) for reg, v in cs["spikes_by_region_and_segment"].items()}
+    for reg, n in counts.items():
+        others = [c for g, c in counts.items() if g != reg] or [0]
+        if n >= 20 and n >= 4 * max(others):
+            pts = max(cs["points_if_spikes_removed"].get(reg, 0.0), 0.0)
+            found.append((pts + 0.1, Cause(
+                category="demand", template="unplanned_local_promos", entity=reg, confidence=0.6,
+                contribution_pct_points=round(pts, 1),
+                explanation=f"{n} customer-family weeks in {reg} spiked above 1.8x normal outside planned promotions "
+                            f"(other regions: {max(others)})."),
+                Evidence(sql=f"SELECT s.customer, c.segment, COUNT(*) FROM sales_orders s JOIN customers c ON "
+                             f"c.customer=s.customer WHERE s.region='{reg}' AND s.week BETWEEN {ctx.first_week} AND "
+                             f"{ctx.last_week} GROUP BY s.customer", finding=f"{reg}: unplanned customer spikes.")))
+    found.sort(key=lambda x: -x[0])
+    explained = sum(c.contribution_pct_points or 0 for _, c, _ in found)
+    floor = round(max(ov["wmape_pct"] - explained, 0.0), 1)
+    head = (f"Forecast error is {ov['wmape_pct']}% WMAPE (bias {ov['bias_pct']:+}%) over weeks {ctx.first_week}-"
+            f"{ctx.last_week}; the statistical forecast alone would be {ov['stat_wmape_pct']}%.")
+    if not found:
+        return Diagnosis(no_cause_found=True, noise_floor_pct=ov["wmape_pct"],
+                         narrative=f"{head} No override, promotion or customer-spike driver stands out."), r
+    causes = [c for _, c, _ in found[:3]]
+    return Diagnosis(no_cause_found=False, causes=causes, evidence=[e for _, _, e in found[:3]],
+                     noise_floor_pct=floor,
+                     narrative=f"{head} Drivers: " + "; ".join(c.explanation for c in causes) +
+                               f" The remaining {floor}% is treated as noise."), r
+
+
 def fixed_tree(ctx: A.Ctx, inv: Investigation) -> tuple[Diagnosis, dict]:
+    if ctx.kind == "chronic":
+        return chronic_tree(ctx, inv)
     r: dict = {}
     g = _run(ctx, inv, "gap_split", r)
     demand_led = g["demand_gap_pct"] <= g["supply_gap_pct"]
@@ -159,7 +239,8 @@ def investigate_pipeline(case_dir, client: ChatClient | None, *, run_id: str | N
     db = AuditedDB(case_dir, inv)
     try:
         ctx = A.context(db)
-        alert = {"region": ctx.region, "family": ctx.family, "weeks": [ctx.first_week, ctx.last_week]}
+        alert = ({"question": ctx.question} if ctx.kind == "chronic" else
+                 {"region": ctx.region, "family": ctx.family, "weeks": [ctx.first_week, ctx.last_week]})
         diag, results = fixed_tree(ctx, inv)
         if critic and client is not None:
             diag = _critic(ctx, inv, client, alert, diag, results, run_id, thinking)
@@ -190,8 +271,7 @@ def _thinking(client: ChatClient, on: bool) -> dict:
 
 CRITIC_SYSTEM = """You are the reviewer in an S&OP root-cause pipeline. A fixed variance tree has analysed an alert
 and proposed a diagnosis. Check it against the analysis results: are the numbers consistent with the claimed cause?
-Could another cause explain the gap better? Is a 'no cause' verdict justified, or is there a real signal?
-
+Could another cause explain the gap better? Is a 'no cause' verdict justified, or is there a real signal?{kind_note}
 Cause catalogue (use these template names and entity formats; 'other' if none fits):
 {catalogue}
 
@@ -202,8 +282,21 @@ yours, "request" asks for analyses (then you will get their results and must acc
 
 
 
+CHRONIC_NOTE = """
+This is a chronic question, not an alert: why is the forecast off on average, and how many points of WMAPE does each
+driver account for? Several drivers can act at once. List each real driver as a cause with contribution_pct_points,
+and set noise_floor_pct to the error that would remain with every driver fixed. Name a driver only if the numbers
+show it; drivers worth less than about 1 point may be left out.
+"""
+INCIDENT_NOTE = """
+The company's forecast is normally off by several percent for known, structural reasons (biased overrides, promotions,
+local deals). A cause you name must be new in the alert weeks, a break from the cell's own history, not the usual
+error. If the gap is within the cell's normal range, no_cause_found is a correct answer.
+"""
+
+
 def _critic(ctx, inv, client, alert, diag, results, run_id, thinking) -> Diagnosis:
-    remaining = [n for n in A.LIBRARY if n not in results]
+    remaining = [n for n in _library(ctx) if n not in results]
     schema = {
         "type": "object",
         "properties": {
@@ -215,11 +308,14 @@ def _critic(ctx, inv, client, alert, diag, results, run_id, thinking) -> Diagnos
         },
         "required": ["verdict", "requests", "reason", "diagnosis"],
     }
-    sys_msg = CRITIC_SYSTEM.format(catalogue=catalogue_text(), max_requests=2, library=", ".join(remaining))
+    v2 = ctx.kind == "chronic" or _is_v2(ctx)
+    kind_note = CHRONIC_NOTE if ctx.kind == "chronic" else (INCIDENT_NOTE if v2 else "")
+    sys_msg = CRITIC_SYSTEM.format(catalogue=catalogue_text(phase4=v2), max_requests=2, library=", ".join(remaining),
+                                   kind_note=kind_note)
     msgs = [{"role": "system", "content": sys_msg},
             {"role": "user", "content": json.dumps({"alert": alert, "analysis_results": results,
                                                     "proposed_diagnosis": diag.model_dump()}, default=str)}]
-    retried_empty = False
+    retried_empty = retried_broken = False
     round_ = 0
     while round_ < 2:
         r = llm(client, inv, msgs, purpose="critic", run_id=run_id, max_tokens=12000,
@@ -232,7 +328,7 @@ def _critic(ctx, inv, client, alert, diag, results, run_id, thinking) -> Diagnos
                                "critic.reason": str(data.get("reason"))[:1000],
                                "critic.requests": data.get("requests")})
         if verdict == "request" and round_ == 0:
-            names = [n for n in (data.get("requests") or []) if n in A.LIBRARY and n not in results][:2]
+            names = [n for n in (data.get("requests") or []) if n in _library(ctx) and n not in results][:2]
             msgs.append({"role": "assistant", "content": r.content or ""})
             if not names and not retried_empty:
                 # asked for more without naming any: say which names are valid and let it ask again once
@@ -245,13 +341,34 @@ def _critic(ctx, inv, client, alert, diag, results, run_id, thinking) -> Diagnos
                          "\nNow reply with verdict accept or revise."})
             round_ += 1
             continue
-        if verdict == "revise":
+        problem = None
+        if verdict not in ("accept", "request", "revise"):
+            problem = ("Your reply was not a complete JSON object with a verdict (it may have run out of tokens). "
+                       "Reply again, briefly, with verdict accept or revise.")
+        elif verdict == "revise":
             revised = dict(data.get("diagnosis") or {})
             if len(str(revised.get("narrative") or "")) < 40:
                 revised["narrative"] = f"{diag.narrative} Reviewer: {data.get('reason', '')}"
-            try:
-                return Diagnosis.model_validate(revised)
-            except Exception:
-                return diag
-        return diag
+            if not revised.get("no_cause_found") and not revised.get("causes"):
+                problem = ("Your revision has no_cause_found false but lists no causes. Reply again with verdict "
+                           "accept, or revise with the full diagnosis and every cause.")
+            else:
+                try:
+                    return Diagnosis.model_validate(revised)
+                except Exception as e:
+                    problem = (f"Your revised diagnosis does not match the schema: {str(e)[:600]}. Fix it and reply "
+                               "again with verdict revise, or accept.")
+        else:
+            return diag
+        # a broken reply (unparseable, a revision with no causes, or one off the schema) is retried once with the
+        # reason; after that the pipeline's draft stands (ADR-033)
+        if retried_broken:
+            return diag
+        retried_broken = True
+        msgs.append({"role": "assistant", "content": r.content or ""})
+        msgs.append({"role": "user", "content": problem})
     return diag
+
+
+def _is_v2(ctx: A.Ctx) -> bool:
+    return bool(ctx.q("SELECT COUNT(*) FROM sqlite_master WHERE name='investigation_request'")[0][0])

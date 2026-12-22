@@ -26,12 +26,15 @@ class Ctx:
     products: list[str] = field(default_factory=list)
     lines: list[str] = field(default_factory=list)
     components: list[str] = field(default_factory=list)
+    kind: str = "incident"  # phase 4: incident | chronic
+    question: str = ""
+    cache: dict = field(default_factory=dict)
 
-    def q(self, sql: str, *args) -> list[list]:
+    def q(self, sql: str, *args, max_rows: int = 5000) -> list[list]:
         # analyses build their SQL from identifiers read from the database itself, never from model output
         for a in args:
             sql = sql.replace("?", _lit(a), 1)
-        return self.db.query(sql, max_rows=5000)["rows"]
+        return self.db.query(sql, max_rows=max_rows)["rows"]
 
     def in_list(self, items: list[str]) -> str:
         return "(" + ",".join(_lit(x) for x in items) + ")"
@@ -44,6 +47,13 @@ def _lit(v) -> str:
 
 
 def context(db: ObservedDB) -> Ctx:
+    tables = {r[0] for r in db.query("SELECT name FROM sqlite_master WHERE type='table'")["rows"]}
+    if "investigation_request" in tables:
+        kind, question, first, last = db.query(
+            "SELECT kind, question, first_week, last_week FROM investigation_request")["rows"][0]
+        if kind == "chronic":
+            return Ctx(db, region="ALL", family="ALL", first_week=first, last_week=last, cycle_week=last,
+                       kind="chronic", question=question)
     a = db.query("SELECT cycle_week, first_week, last_week, region, family FROM sop_alerts")["rows"][0]
     ctx = Ctx(db, region=a[3], family=a[4], first_week=a[1], last_week=a[2], cycle_week=a[0])
     ctx.products = [r[0] for r in ctx.q("SELECT product FROM products WHERE family=? ORDER BY product", ctx.family)]
@@ -291,6 +301,223 @@ def master_data_changes(ctx: Ctx) -> list[dict]:
 def documents(ctx: Ctx) -> list[dict]:
     return [{"doc_id": d, "week": w, "type": t, "subject": s, "body": b} for d, w, t, s, b in ctx.q(
         "SELECT doc_id, week, doc_type, subject, body FROM documents WHERE week >= 84 ORDER BY week")]
+
+
+# -- chronic forecast error (phase 4, ADR-030) ----------------------------------------------------------
+# The cube: for each week, region and family, the final and statistical forecasts live for that week (published
+# at the latest cycle on or before week-1) and what customers ordered. Every chronic analysis starts from it.
+
+
+def _cube(ctx: Ctx) -> dict:
+    if "cube" in ctx.cache:
+        return ctx.cache["cube"]
+    lag = "f.cycle_week = ((f.week - 1) / 4) * 4"
+    cube: dict = {}
+    for layer in ("forecast", "forecast_statistical"):
+        for w, r, fam, q in ctx.q(f"""SELECT f.week, f.region, p.family, SUM(f.forecast_qty) FROM {layer} f
+                JOIN products p ON p.product=f.product WHERE f.week BETWEEN ? AND ? AND {lag}
+                GROUP BY f.week, f.region, p.family""", ctx.first_week, ctx.last_week, max_rows=20000):
+            cube.setdefault((w, r, fam), {"final": 0.0, "stat": 0.0, "orders": 0.0})["final" if layer == "forecast"
+                                                                                       else "stat"] = q
+    for w, r, fam, o in ctx.q("""SELECT s.week, s.region, p.family, SUM(s.ordered_qty) FROM sales_orders s
+            JOIN products p ON p.product=s.product WHERE s.week BETWEEN ? AND ? GROUP BY s.week, s.region, p.family""",
+                              ctx.first_week, ctx.last_week, max_rows=20000):
+        if (w, r, fam) in cube:
+            cube[(w, r, fam)]["orders"] = o
+    ctx.cache["cube"] = cube
+    return cube
+
+
+def _wmape(cube: dict, fc=lambda k, v: v["final"], od=lambda k, v: v["orders"]) -> float:
+    err = sum(abs(fc(k, v) - od(k, v)) for k, v in cube.items())
+    return err / max(sum(od(k, v) for k, v in cube.items()), 1e-9)
+
+
+def _seg(cube: dict, pred) -> dict:
+    sub = {k: v for k, v in cube.items() if pred(k)}
+    o = sum(v["orders"] for v in sub.values()) or 1e-9
+    return {"wmape_pct": round(100 * sum(abs(v["final"] - v["orders"]) for v in sub.values()) / o, 1),
+            "bias_pct": round(100 * sum(v["final"] - v["orders"] for v in sub.values()) / o, 1),
+            "stat_wmape_pct": round(100 * sum(abs(v["stat"] - v["orders"]) for v in sub.values()) / o, 1),
+            "stat_bias_pct": round(100 * sum(v["stat"] - v["orders"] for v in sub.values()) / o, 1)}
+
+
+def error_overview(ctx: Ctx) -> dict:
+    """Total forecast error and bias, and the same split by family and by region (final and statistical)."""
+    cube = _cube(ctx)
+    regions = sorted({k[1] for k in cube})
+    fams = sorted({k[2] for k in cube})
+    return {"weeks": [ctx.first_week, ctx.last_week], **_seg(cube, lambda k: True),
+            "by_family": {f: _seg(cube, lambda k, f=f: k[2] == f) for f in fams},
+            "by_region": {r: _seg(cube, lambda k, r=r: k[1] == r) for r in regions}}
+
+
+def forecast_value_added(ctx: Ctx) -> dict:
+    """What overrides do: final against statistical bias by region and by family, and how many points of total
+    error would go if the statistical forecast had been used in that region or family."""
+    cube = _cube(ctx)
+    total = _wmape(cube)
+    out = {"total_wmape_pct": round(total * 100, 2), "by_region": {}, "by_family": {}}
+    for dim, idx in (("by_region", 1), ("by_family", 2)):
+        for val in sorted({k[idx] for k in cube}):
+            seg = _seg(cube, lambda k, idx=idx, val=val: k[idx] == val)
+            alt = _wmape(cube, fc=lambda k, v, idx=idx, val=val: v["stat"] if k[idx] == val else v["final"])
+            out[dim][val] = {"override_bias_pct": round(seg["bias_pct"] - seg["stat_bias_pct"], 1),
+                             "wmape_pct": seg["wmape_pct"], "stat_wmape_pct": seg["stat_wmape_pct"],
+                             "points_if_statistical_used": round((total - alt) * 100, 2)}
+    return out
+
+
+PROMO_WINDOW = (1, 2)  # weeks before a promotion (stock-up) and after it (dip) that are not clean weeks either
+
+
+def _promo_window(ctx: Ctx) -> set:
+    before, after = PROMO_WINDOW
+    return {(w, r, f) for s, e, r, f in ctx.q("SELECT start_week, end_week, region, family FROM promotions")
+            for w in range(s - before, e + after + 1)}
+
+
+def _window_points(cube: dict, window: set, fam: str) -> float:
+    """Points of WMAPE in a family's promotion windows beyond the error rate the region's other families show
+    outside their own promotion windows (ADR-033)."""
+    total = sum(v["orders"] for v in cube.values()) or 1e-9
+    pts = 0.0
+    for reg in {k[1] for k in cube}:
+        base = [v for k, v in cube.items() if k[1] == reg and k[2] != fam and k not in window]
+        rate = sum(abs(v["final"] - v["orders"]) for v in base) / max(sum(v["orders"] for v in base), 1e-9)
+        cells = [v for k, v in cube.items() if k[1] == reg and k[2] == fam and k in window]
+        pts += sum(abs(v["final"] - v["orders"]) for v in cells) - rate * sum(v["orders"] for v in cells)
+    return round(100 * pts / total, 2)
+
+
+def promotion_weeks(ctx: Ctx) -> dict:
+    """Planned promotions: orders against the live forecast in promotion weeks versus normal weeks, by family; and
+    the points of error the promotions cause: error in the promotion windows (the week before, the promotion, the two
+    weeks after) beyond the region's normal error rate. Windows, not just promotion weeks, because a wrong uplift
+    also brings a stock-up before and a dip after (ADR-033)."""
+    cube = _cube(ctx)
+    promo = {(w, r, f) for s, e, r, f in ctx.q("SELECT start_week, end_week, region, family FROM promotions")
+             for w in range(s, e + 1)}
+    window = _promo_window(ctx)
+    out = {}
+    for fam in sorted({k[2] for k in cube}):
+        pw = [v for k, v in cube.items() if k[2] == fam and k in promo]
+        nw = [v for k, v in cube.items() if k[2] == fam and k not in promo]
+        if len(pw) < 3:
+            out[fam] = {"promotion_weeks": len(pw)}
+            continue
+        r_promo = sum(v["orders"] for v in pw) / max(sum(v["final"] for v in pw), 1e-9)
+        r_norm = sum(v["orders"] for v in nw) / max(sum(v["final"] for v in nw), 1e-9)
+        adj = r_promo / r_norm
+        out[fam] = {"promotion_weeks": len(pw), "orders_vs_forecast_promo": round(r_promo, 3),
+                    "orders_vs_forecast_normal": round(r_norm, 3),
+                    "implied_uplift_vs_planned": round(adj - 1, 3),
+                    "points_caused_by_promotions": _window_points(cube, window, fam)}
+    return out
+
+
+def customer_spikes(ctx: Ctx) -> dict:
+    """Unplanned spikes: customer x family weeks with orders above 1.8x that customer's median, outside planned
+    promotions, by region and segment; and the points of error they cause (spike and the 2-week dip after it
+    replaced by the customer's median)."""
+    rows = ctx.q("""SELECT s.week, s.customer, c.region, c.segment, p.family, SUM(s.ordered_qty)
+        FROM sales_orders s JOIN products p ON p.product=s.product JOIN customers c ON c.customer=s.customer
+        WHERE s.week BETWEEN ? AND ? GROUP BY s.week, s.customer, p.family""", ctx.first_week, ctx.last_week,
+                 max_rows=40000)
+    promo = {(w, r, f) for s, e, r, f in ctx.q("SELECT start_week, end_week, region, family FROM promotions")
+             for w in range(s, e + 1)}
+    series: dict = {}
+    meta = {}
+    for w, cust, reg, seg, fam, q in rows:
+        series.setdefault((cust, fam), {})[w] = q
+        meta[cust] = (reg, seg)
+    cube = {k: dict(v) for k, v in _cube(ctx).items()}
+    total = _wmape(cube)
+    counts: dict = {}
+    by_region_fix: dict = {}
+    for (cust, fam), ws in series.items():
+        reg, seg = meta[cust]
+        med = sorted(ws.values())[len(ws) // 2]
+        for w, q in sorted(ws.items()):
+            if med > 0 and q > 1.8 * med and (w, reg, fam) not in promo:
+                counts.setdefault(reg, {}).setdefault(seg, 0)
+                counts[reg][seg] += 1
+                for ww in (w, w + 1, w + 2):
+                    if ww in ws and (ww, reg, fam) in cube:
+                        by_region_fix.setdefault(reg, {})[(ww, reg, fam, cust)] = ws[ww] - med
+    out = {"spikes_by_region_and_segment": counts, "points_if_spikes_removed": {}}
+    for reg, fixes in by_region_fix.items():
+        adj = {}
+        for (ww, r, fam, _c), d in fixes.items():
+            adj[(ww, r, fam)] = adj.get((ww, r, fam), 0.0) + d
+        alt = _wmape(cube, od=lambda k, v, adj=adj: v["orders"] - adj.get(k, 0.0))
+        out["points_if_spikes_removed"][reg] = round((total - alt) * 100, 2)
+    return out
+
+
+MIN_CLEAN_SHARE = 0.25  # share of a block's region-weeks that must be clean; below it the block is not measured
+
+
+def seasonal_error(ctx: Ctx) -> dict:
+    """Bias of the statistical forecast by family in 13-week blocks, measured on clean weeks only: weeks with a
+    planned promotion, and the weeks just before and after one, are left out (ADR-033). Errors that still swing with
+    the time of year, in the same direction in every region, point at a seasonal profile planning does not have; a
+    swing that appears only when promotion weeks are included is the promotions' error, not the season's. When
+    promotions leave too few clean weeks, the family's swing is reported as not measurable rather than guessed."""
+    cube = _cube(ctx)
+    window = _promo_window(ctx)
+    regions = sorted({k[1] for k in cube})
+    out = {}
+    for fam in sorted({k[2] for k in cube}):
+        blocks, clean_biases, all_biases, signs = {}, [], [], []
+        fam_cells = [k for k in cube if k[2] == fam]
+        for start in range(ctx.first_week, ctx.last_week + 1, 13):
+            stop = min(start + 12, ctx.last_week)
+            in_block = [k for k in fam_cells if start <= k[0] <= stop]
+            clean = [k for k in in_block if k not in window]
+            seg_all = _seg(cube, lambda k, ib=set(in_block): k in ib)
+            all_biases.append(seg_all["stat_bias_pct"])
+            name = f"wk{start}-{stop}"
+            if len(clean) < MIN_CLEAN_SHARE * max(len(in_block), 1):
+                blocks[name] = {"clean_cells": len(clean), "stat_bias_pct": None,
+                                "stat_bias_with_promo_weeks_pct": seg_all["stat_bias_pct"]}
+                continue
+            seg = _seg(cube, lambda k, c=set(clean): k in c)
+            by_reg = {r: _seg(cube, lambda k, c=set(clean), r=r: k in c and k[1] == r)["stat_bias_pct"]
+                      for r in regions if any(k[1] == r for k in clean)}
+            clean_biases.append(seg["stat_bias_pct"])
+            signs.append(list(by_reg.values()))
+            blocks[name] = {"clean_cells": len(clean), "stat_bias_pct": seg["stat_bias_pct"],
+                            "stat_bias_with_promo_weeks_pct": seg_all["stat_bias_pct"], "stat_bias_by_region": by_reg}
+        swing = round(max(clean_biases) - min(clean_biases), 1) if len(clean_biases) >= 2 else None
+        # regions agree when, in the blocks at the top and bottom of the swing, every region leans the same way
+        agree = None
+        if swing is not None:
+            hi, lo = signs[clean_biases.index(max(clean_biases))], signs[clean_biases.index(min(clean_biases))]
+            agree = round((sum(b > 0 for b in hi) + sum(b < 0 for b in lo)) / max(len(hi) + len(lo), 1), 2)
+        out[fam] = {"blocks": blocks, "stat_bias_swing_pct": swing,
+                    "stat_bias_swing_with_promo_weeks_pct": round(max(all_biases) - min(all_biases), 1),
+                    "clean_cell_share": round(sum(k not in window for k in fam_cells) / max(len(fam_cells), 1), 2),
+                    "blocks_measured": f"{len(clean_biases)}/{len(blocks)}", "regions_agreeing_share": agree}
+        if swing is None:
+            out[fam]["note"] = ("Too few weeks clear of promotions to measure seasonality for this family: its error "
+                                "cannot be split between the season and the promotions with this data.")
+    # the other families' swings are the yardstick: noise alone moves a family's bias by a few points
+    for fam, v in out.items():
+        others = sorted(o["stat_bias_swing_pct"] for f, o in out.items() if f != fam and o["stat_bias_swing_pct"] is not None)
+        v["other_families_median_swing_pct"] = others[len(others) // 2] if others else None
+    return out
+
+
+CHRONIC_LIBRARY = {
+    "error_overview": error_overview,
+    "forecast_value_added": forecast_value_added,
+    "promotion_weeks": promotion_weeks,
+    "customer_spikes": customer_spikes,
+    "seasonal_error": seasonal_error,
+    "documents": lambda ctx: [{"doc_id": d, "week": w, "type": t, "subject": s, "body": b} for d, w, t, s, b in
+                              ctx.q("SELECT doc_id, week, doc_type, subject, body FROM documents ORDER BY week")],
+}
 
 
 LIBRARY = {

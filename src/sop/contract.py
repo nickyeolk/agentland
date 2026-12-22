@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-CATEGORIES = ("demand", "source", "make", "deliver", "data", "policy")
+CATEGORIES = ("demand", "source", "make", "deliver", "data", "policy", "forecast")
 
 # template -> (category, how to write the entity)
 CAUSE_TYPES: dict[str, tuple[str, str, str]] = {
@@ -36,22 +36,39 @@ CAUSE_TYPES: dict[str, tuple[str, str, str]] = {
                               "A master-data edit set a component's lead time below reality, so it was ordered late."),
     "safety_stock_cut": ("policy", "<Family>",
                          "A planner removed safety stock for one product family."),
+    # phase 4 (ADR-027): new incident causes, and structural drivers of chronic forecast error
+    "competitor_entry": ("demand", "<Family>/<REGION>",
+                         "A competitor's launch took share across most customers of one family in one region."),
+    "promo_uplift_miss": ("forecast", "<Family>/<REGION> for one promotion, <Family> for a programme",
+                          "Planned promotions delivered a different uplift from the one planning assumed."),
+    "sales_sandbagging": ("forecast", "<Family>/<REGION> from one cycle on, <REGION> when chronic",
+                          "Sales cut the final forecast below the statistical forecast."),
+    "optimistic_override": ("forecast", "<Family>",
+                            "Chronic: sales raise the final forecast above the statistical forecast every cycle."),
+    "unplanned_local_promos": ("demand", "<REGION>",
+                               "Chronic: regional chains run short promotions planning never hears about."),
+    "seasonality_not_modelled": ("forecast", "<Family>",
+                                 "Chronic: planning uses a flat seasonal profile for a seasonal family."),
     "other": ("", "whatever identifies it best", "Evidence of a real cause that fits none of the above."),
 }
 
 TemplateName = Literal[
     "forecast_bias", "promo_pull_forward", "lost_customer", "supplier_delay", "quality_hold", "line_downtime",
-    "labour_shortage", "lane_disruption", "master_data_lead_time", "safety_stock_cut", "other",
+    "labour_shortage", "lane_disruption", "master_data_lead_time", "safety_stock_cut", "competitor_entry",
+    "promo_uplift_miss", "sales_sandbagging", "optimistic_override", "unplanned_local_promos",
+    "seasonality_not_modelled", "other",
 ]
 
 
 class Cause(BaseModel):
-    category: Literal["demand", "source", "make", "deliver", "data", "policy"]
+    category: Literal["demand", "source", "make", "deliver", "data", "policy", "forecast"]
     template: TemplateName
     entity: str = Field(description="The identifier the cause is about, written as the catalogue says")
     start_week: int | None = Field(None, description="Week the cause started, if it can be told")
     confidence: float = Field(ge=0, le=1)
     explanation: str = ""
+    contribution_pct_points: float | None = Field(
+        None, ge=-100, le=100, allow_inf_nan=False, description="Chronic questions only: points of forecast error (WMAPE) this driver accounts for")
 
 
 class Evidence(BaseModel):
@@ -63,6 +80,8 @@ class Diagnosis(BaseModel):
     no_cause_found: bool = Field(description="True if the gap is ordinary noise with no specific root cause")
     causes: list[Cause] = Field(default_factory=list, description="Most likely first; at most 3")
     evidence: list[Evidence] = Field(default_factory=list)
+    noise_floor_pct: float | None = Field(
+        None, ge=0, le=100, allow_inf_nan=False, description="Chronic questions only: the error (WMAPE, %) that would remain with every driver fixed")
     narrative: str = Field(min_length=40, description="Required: 3-6 sentences for the S&OP meeting saying what "
                                                       "happened, the evidence, and how sure you are")
 
@@ -84,9 +103,16 @@ def inline_schema(model: type[BaseModel]) -> dict:
     return walk(schema)
 
 
-def catalogue_text() -> str:
+PHASE4_TYPES = ("competitor_entry", "promo_uplift_miss", "sales_sandbagging", "optimistic_override",
+                "unplanned_local_promos", "seasonality_not_modelled")
+
+
+def catalogue_text(phase4: bool = True) -> str:
+    """The cause catalogue as prompt text. phase4=False gives the v1 catalogue, so v1 prompts stay unchanged."""
     lines = []
     for name, (cat, entity, desc) in CAUSE_TYPES.items():
+        if not phase4 and name in PHASE4_TYPES:
+            continue
         lines.append(f"- {name} ({cat or 'any category'}): {desc} Entity: {entity}.")
     return "\n".join(lines)
 

@@ -180,6 +180,7 @@ def test_agent_budget_forces_a_final_submission(cases):
     client = FakeClient(script)
     inv = investigate_agent(cases / "t-fb", client, budget=Budget(max_steps=3))
     assert inv.steps == 3 and inv.diagnosis is not None
+    assert inv.stop_reason == "submitted_at_budget:max_steps"
     final_tools = client.seen[-1][1]["tools"]
     assert [t["function"]["name"] for t in final_tools] == ["submit_diagnosis"]
 
@@ -215,3 +216,15 @@ def test_critic_retries_an_empty_request_then_runs_the_named_analysis(cases):
     assert any("FROM transfers" in q for q in inv.queries)
     assert inv.diagnosis.causes[0].template == "supplier_delay"
     assert any("named none" in m["content"] for m in client.seen[-1][0] if m["role"] == "user")
+
+
+def test_critic_revision_with_no_causes_is_retried_then_dropped(cases):
+    broken = {**GOOD, "causes": []}
+    client = FakeClient([
+        (json.dumps({"verdict": "revise", "requests": [], "reason": "placeholder", "diagnosis": broken}), []),
+        (json.dumps({"verdict": "revise", "requests": [], "reason": "placeholder", "diagnosis": broken}), []),
+    ])
+    draft = investigate_pipeline(cases / "t-sup", None).diagnosis
+    inv = investigate_pipeline(cases / "t-sup", client, critic=True)
+    assert inv.usage.llm_calls == 2
+    assert inv.diagnosis.causes and inv.diagnosis.causes == draft.causes

@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from sim import SIM_VERSION
 from sim.cases import HELD_OUT_TEMPLATES, INACTIVE_TEMPLATES
 from sim.templates import TEMPLATES
-from src.sop import CASES_DATA_DIR, MANIFEST_DIR, REPORTS_DIR
+from src.sop import CASE_SETS, MANIFEST_DIR, REPORTS_DIR
 from src.sop.registry import Registry, git_commit
 from src.sop.tools import AccessDenied, ObservedDB
 
@@ -40,8 +40,10 @@ PHASES = [
     {"phase": 3, "name": "Agent", "status": "done",
      "note": "Tool-loop agent A and pipeline-with-critic P+C on Qwen and Sonnet; trajectory metrics, budgets, "
              "consistency runs, leaderboard."},
-    {"phase": 4, "name": "Improve", "status": "next", "note": "Harder cases, error analysis, judge calibration, "
-                                                              "model benchmark."},
+    {"phase": 4, "name": "Realistic error", "status": "done",
+     "note": "Case set v2: structural forecast-error drivers on top of the current noise, chronic forecast-error "
+             "questions with Shapley-attributed answer keys, three new incident causes, over-plan alerts, "
+             "solvability labels. Still to do: error analysis, judge calibration, model benchmark."},
     {"phase": 5, "name": "Remediation", "status": "planned", "note": "Action menu, approvals, next-cycle scoring."},
     {"phase": 6, "name": "Operate", "status": "planned", "note": "Simulator as live traffic: online evals, drift, canary."},
     {"phase": 7, "name": "Extend", "status": "planned", "note": "Closed loop over cycles; close and FP&A cases."},
@@ -49,10 +51,15 @@ PHASES = [
 
 
 def _case_dir(case_id: str) -> Path:
-    d = CASES_DATA_DIR / case_id
-    if not d.is_dir() or d.parent != CASES_DATA_DIR:
-        raise HTTPException(404, "unknown case")
-    return d
+    for _, root in CASE_SETS.values():
+        d = root / case_id
+        if d.is_dir() and d.parent == root:
+            return d
+    raise HTTPException(404, "unknown case")
+
+
+def _set_of(case_id: str) -> str:
+    return "v2" if case_id.startswith("sop2-") else "v1"
 
 
 def _internal(case_id: str, table: str):
@@ -107,6 +114,8 @@ def cases():
     for r in rows:
         r["templates"] = json.loads(r["templates"])
         r["alert"] = json.loads(r["alert"])
+        r["case_set"] = _set_of(r["case_id"])
+        r["kind"] = "chronic" if r["alert"].get("metric") == "wmape_pct" else "incident"
     return rows
 
 
@@ -117,6 +126,8 @@ def case_detail(case_id: str):
     docs = obs.query("SELECT doc_id, week, doc_type, author, subject, body FROM documents ORDER BY week, doc_id")
     tables = obs.tables()
     counts = {t: obs.query(f"SELECT COUNT(*) FROM {t}")["rows"][0][0] for t in tables}
+    request = (dict(zip(*[(lambda q: (q["columns"], q["rows"][0]))(obs.query("SELECT * FROM investigation_request"))][0],
+                        strict=True)) if "investigation_request" in tables else None)
     obs.close()
     con = sqlite3.connect(f"file:{(d / 'internal.sqlite').as_posix()}?mode=ro", uri=True)
     alert = json.loads(con.execute("SELECT json FROM alert").fetchone()[0])
@@ -132,6 +143,8 @@ def case_detail(case_id: str):
         "documents": [dict(zip(docs["columns"], r, strict=True)) for r in docs["rows"]],
         "tables": {t: {"columns": cols, "rows": counts[t]} for t, cols in tables.items()},
         "analysis_cycle_cells": cells,
+        "request": request,
+        "case_set": _set_of(case_id),
     }
 
 
@@ -272,7 +285,8 @@ def evals():
         full_set = not p.get("ids") and p.get("split") in (None, "", "all") and not p.get("tier")
         if r["status"] != "ok" or p.get("label") == "smoke" or not full_set or not sm.get("overall"):
             continue
-        board.setdefault((p.get("variant"), p.get("model")), r)  # runs are newest first: keep the latest
+        r["case_set"] = p.get("case_set") or "v1"
+        board.setdefault((r["case_set"], p.get("variant"), p.get("model")), r)  # newest first: keep the latest
     lite = [{"run_id": r["run_id"], "started_at": r["started_at"], "status": r["status"], "params": r["params"],
              "overall": (r["summary"] or {}).get("overall"), "consistency": (r["summary"] or {}).get("consistency")}
             for r in runs]

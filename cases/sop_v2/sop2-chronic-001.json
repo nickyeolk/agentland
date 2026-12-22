@@ -1,0 +1,29 @@
+{
+  "case_id": "sop2-chronic-001",
+  "seed": 129849351,
+  "tier": "C1",
+  "split": "dev",
+  "interventions": [],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "chronic",
+  "background": [
+    {
+      "driver": "sales_sandbagging",
+      "params": {
+        "region": 0,
+        "cut": 0.2
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": null
+}

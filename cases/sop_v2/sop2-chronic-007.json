@@ -1,0 +1,29 @@
+{
+  "case_id": "sop2-chronic-007",
+  "seed": 34257005,
+  "tier": "C1",
+  "split": "dev",
+  "interventions": [],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "chronic",
+  "background": [
+    {
+      "driver": "optimistic_override",
+      "params": {
+        "family": 0,
+        "bias": 0.3
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": null
+}

@@ -32,6 +32,15 @@ such.
 | 023 | Determinism check rebuilds cases the way they were built | Accepted (fixes 011) |
 | 024 | Stream responses from the local model | Accepted |
 | 025 | Fixes from the first comparison | Accepted |
+| 026 | Phase 4: case set v2 beside a frozen v1; error built from structural drivers, current noise kept | Accepted |
+| 027 | Three new incident causes and over-plan alerts | Accepted |
+| 028 | Chronic forecast-error questions: metric, Shapley answer key, scoring | Accepted |
+| 029 | Solvability labels and how background drivers are scored | Accepted |
+| 030 | The pipeline's chronic tree; seasonality held out | Accepted |
+| 031 | One agent prompt for both question kinds (agent-v3); v1 prompts unchanged | Accepted |
+| 032 | Fixes from the v2 comparison: one-off overrides in the answer key; `rescore` | Accepted |
+| 033 | Promotion windows: size promotion error over them, measure seasonality outside them | Accepted |
+| 034 | Agent budgets: label forced submissions; 50 queries tried for the local model | Accepted (25 stays the default) |
 
 ---
 
@@ -552,6 +561,197 @@ test:
 | The local model's server dropped all open connections at once (17:46 UTC) | 7 cases of the Qwen critic run errored together | `retry-errors <run>` re-runs only errored cases, in place, and lists them in the run summary. Errors are counted apart from wrong answers (`errors` in every summary) |
 | The leaderboard ranked a dev-only consistency run as a variant's result | Evaluations tab | Only full-set runs are ranked (latest per variant and model); repeated runs get their own consistency table |
 
+
+---
+
+## ADR-026: Phase 4: case set v2 beside a frozen v1; error built from structural drivers, current noise kept
+
+**Date:** 2026-12-22
+
+**Context.** The business says its forecast is off by about 20% on average, and wants to know why rather than
+accept it as noise. The simulated company was off by about 5% at region × family × week, so every investigator had
+an easier job than a real one, and golden set v1 was saturated (ADR-025, `docs/sop_results.md`). The plan is in
+`docs/sop_investigator_plan.md` section 12.
+
+**Decision.**
+- Keep the current random noise exactly (demand σ = 0.22 per customer, product and week). The extra error comes from
+  named **structural drivers** (`sim/drivers.py`): `optimistic_override`, `sales_sandbagging`,
+  `unplanned_local_promos`, `promo_uplift_miss`, `seasonality_not_modelled`. Each is a set of scenario knobs that can
+  be switched off on its own. Small unbiased routine overrides (σ = 5% per region, family and cycle, drawn from
+  their own random stream) are added to every v2 case, so not every override is a problem.
+- The engine gains a statistical forecast layer (`forecast_statistical`), planned promotions that can miss their
+  uplift, and the seasonal profile planning believes in. All default to neutral.
+- A new case set, v2 (`cases/sop_v2/`, `data/sop/cases_v2/`, ids `sop2-…`), of 47 cases. Golden set v1 is frozen:
+  it rebuilds byte for byte (checked against the registry fingerprints), and the regression gate still runs on it.
+  v2 cases add two observed tables, `investigation_request` and `forecast_statistical`; v1 cases are written
+  exactly as before.
+- Drivers are sized so a case with 2-3 of them lands at 12-18% WMAPE against a floor of about 7%. That is short of
+  20%, on purpose: the gap to 20% would have to come from making the noise louder, which the business rejected.
+
+**Revisit when** the business can say which drivers it sees most; the driver mix and sizes are guesses.
+
+---
+
+## ADR-027: Three new incident causes and over-plan alerts
+
+**Date:** 2026-12-22
+
+**Decision.**
+- `competitor_entry`: orders for one family in one region fall across most customers, ramping over 3 weeks.
+  Look-alikes: `forecast_bias` (forecast up, orders flat) and `lost_customer` (one customer).
+- `promo_uplift_miss`: a planned promotion in the alert weeks delivers almost no uplift. It uses a new template
+  hook, `prepare`, which puts the planned promotion in both twins so the counterfactual has the promotion at its
+  planned uplift.
+- `sales_sandbagging`: the final forecast for one cell is cut 25-35% from one cycle on.
+- Alerts can now fire on either side of plan (v2 only): shipments below plan, or orders above plan (lost sales).
+  The cell that deviates most from its own history wins. Materiality for over-plan alerts: orders at least 8% above
+  plan, with the cause explaining at least half.
+- v1's case generator iterates an explicit list of v1 templates, so adding templates cannot change v1.
+
+---
+
+## ADR-028: Chronic forecast-error questions: metric, Shapley answer key, scoring
+
+**Date:** 2026-12-22
+
+**Decision.**
+- **Metric.** WMAPE at region × family × week over weeks 52-103. For week w, the forecast is the final forecast
+  published at the latest cycle on or before w-1 (`cycle_week = ((w - 1) / 4) * 4`), against ordered quantity. The
+  same definition is in the agent's prompt and in the pipeline's analyses, so all variants measure the same thing.
+- **Answer key.** Every subset of the case's drivers is simulated with the same noise (at most 8 runs; about
+  0.4 s). Each driver's contribution is its Shapley value, the average rise in WMAPE when it is added over every
+  order of adding them. Contributions add up exactly to total minus floor (checked on every case), and interacting
+  drivers share credit fairly. The noise floor is the WMAPE with every driver off.
+- **Scoring.** Correct means every material driver (worth at least 1 point) is named and no driver is named that
+  is not in the case. Drivers under 1 point may be named or not. Also reported: driver recall, false drivers per
+  case, and contribution error (mean absolute error of the stated points; an unnamed driver counts its whole
+  contribution). Partial credit: 0.6 × recall + 0.2 × no false drivers + 0.2 × contribution accuracy. Two
+  incident names are accepted as aliases for the chronic drivers they describe: `forecast_bias` for
+  `optimistic_override`, `promo_pull_forward` for `unplanned_local_promos`.
+- The output contract gains two optional fields, `Cause.contribution_pct_points` and `Diagnosis.noise_floor_pct`,
+  and a `forecast` category.
+
+**Known weakness.** A case whose drivers are all under 1 point (one in 14) is correct for any answer that names no
+false driver.
+
+---
+
+## ADR-029: Solvability labels and how background drivers are scored
+
+**Date:** 2026-12-22
+
+**Decision.**
+- Every v2 incident case carries 1-2 structural drivers as **background**, applied to both twins. Naming a background
+  driver is neither credited nor penalised: it is the usual error, not the answer. A claim that matches the true cause
+  is never discarded as background.
+- **Signal-to-noise ratio** = the cause's effect on the alert cell ÷ the cell's normal spread (standard deviation of
+  its gap over cycles 52-92). `solvable` ≥ 2, `marginal` 1-2 (graded as solvable), `not_detectable` < 1.
+- `not_detectable` cases (4) are generated by weakening a cause until it disappears into the noise. "No cause" is
+  correct; so is the true cause.
+- `ambiguous` cases (2): a competitor's entry with no news item, which looks like any fall in demand. The true
+  cause or `other` on the same cell is correct.
+
+---
+
+## ADR-030: The pipeline's chronic tree; seasonality held out
+
+**Date:** 2026-12-22
+
+**Decision.** P gets a fixed forecast-error breakdown. It runs four analyses from a new chronic library
+(`error_overview`, `forecast_value_added`, `promotion_weeks`, `customer_spikes`), applies fixed rules (an override
+bias of 10 points or more by region or family; a promotion uplift 12 points or more off plan; a region with at
+least 20 customer spikes, 4 times any other), and sizes each finding by the error it would remove. The rest is the
+noise floor. The library also has `seasonal_error`, which P never runs but P+C's critic can ask for. That mirrors
+v1, where the critic could ask for `line_hours` to catch the held-out labour shortage. `seasonality_not_modelled`
+appears only in the held-out split.
+
+P gets no rules for the three new incident causes, just as v1's P had none for its held-out templates: a fixed
+tree covers the failure modes its designers have seen.
+
+---
+
+## ADR-031: One agent prompt for both question kinds (agent-v3); v1 prompts unchanged
+
+**Date:** 2026-12-22
+
+**Decision.** v2 cases get a new system prompt that states the two question kinds, the forecast-error metric, the
+statistical and final forecast layers, a method for each kind, and the extended cause catalogue. For incidents it
+adds one instruction: establish what is normal for the cell first, and name only a cause that breaks from it. v1
+cases keep the agent-v2 prompt word for word, including the v1 cause catalogue (`catalogue_text(phase4=False)`), so
+v1 results stay comparable. The critic gets a short note for each v2 question kind in the same way.
+
+---
+
+## ADR-032: Fixes from the v2 comparison: one-off overrides in the answer key; `rescore`
+
+**Date:** 2026-12-22
+
+**Context.** In the first v2 runs, P+C with Sonnet false-alarmed on 4 of 6 no-cause cases, always naming a
+forecast override on the alert cell. In those cases the routine override for that cell in the alert cycle was large
+(7-21%), so "the consensus was overridden this cycle" is a fair reading of the data. The answer key treats routine
+overrides as noise and could not see them.
+
+**Decision.**
+- The answer key records the alert-cycle routine override on the alert cell. When it is 6% or more and pushes the
+  plan the way the gap goes (up for a shortfall, down for orders above plan), naming it (`forecast_bias`,
+  `optimistic_override` or `sales_sandbagging` on that cell) is treated like naming a background driver.
+- `rescore <runs>` re-scores stored diagnoses against current answer keys without calling any model. It keeps
+  trajectory metrics from the original scoring and records which cases changed. Every v2 run was rescored after
+  the fix.
+
+---
+
+## ADR-033: Promotion windows: size promotion error over them, measure seasonality outside them
+
+**Date:** 2026-12-22
+
+**Context.** On chronic questions, both Sonnet variants named `seasonality_not_modelled` in a case with no
+seasonality driver (sop2-chronic-008): Beverages ran a promotion programme every six weeks whose uplift missed the
+plan. The traces showed two causes. First, `seasonal_error` averaged bias over 13-week blocks including promotion
+weeks, so the promotion misses made Beverages swing 8.6 points against 1.5-3.3 for the other families. Second,
+`promotion_weeks` sized the promotion driver at 1.3 points (the answer key: 4.4), because it counted only the
+promotion weeks themselves; a wrong uplift also brings a stock-up before and a dip after. The critic saw about four
+points of unexplained Beverages error and gave them to seasonality.
+
+**Decision.**
+- A promotion window is the week before a promotion, the promotion, and the two weeks after.
+- `promotion_weeks` reports one size, `points_caused_by_promotions`: error in the family's promotion windows beyond
+  the error rate the same region's other families show outside their own windows. Two competing sizes were tried
+  first; the critic picked the smaller, so the old one was removed. The pipeline's promotion rule uses the new size.
+- `seasonal_error` measures the statistical forecast's bias swing on clean weeks only (outside every window). It
+  reports the swing with promotion weeks too, the share of clean region-weeks, how many regions lean the same way, and
+  the other families' median swing as a yardstick. A 13-week block with under 25% clean region-weeks is not measured;
+  a family with fewer than two measured blocks is reported as not measurable, with a note, instead of guessed.
+- Checked on all 14 chronic cases: true seasonality swings about 35 points with every region agreeing; families
+  without it swing 1-7 points; promotion-programme families are now "not measurable" (13-22% clean).
+- Seasonality stays held out from the pipeline's own rules (ADR-030); only the critic sees this analysis. The
+  agent's tools are unchanged (raw SQL), by choice: the comparison keeps the agent as open investigation.
+- A critic reply that revises to "a cause exists" but lists no causes is retried once, then dropped in favour of the
+  pipeline's draft. One Sonnet critic reply did this (reason "placeholder") during the reruns. The same single
+  retry covers a reply cut off by the token limit and a revision off the schema; the contract now rejects
+  contributions outside ±100 points and infinite values (one Qwen reply sized a driver at infinity).
+
+**Why this is realistic, and where it isn't.** Cleansing promotion weeks before fitting a baseline and seasonal
+profile is standard demand-planning practice. Real data is harder: promotion calendars miss local trade deals,
+promotions cluster in peak season, moving holidays aren't smooth, and orders lag consumer demand. The simulator has
+none of those yet, so this check is easier here than it would be on real data.
+
+---
+
+## ADR-034: Agent budgets: label forced submissions; 50 queries tried for the local model
+
+**Date:** 2026-12-22
+
+**Context.** The agent's budget is 25 queries, 400k prompt tokens, $0.60 and 15 minutes per case; when one runs out
+it must submit at once. Those forced answers were recorded as ordinary submissions, so the results could not show
+which cases ran out. In the v2 run, A Qwen hit the query or time limit in 30 of 47 cases; A Sonnet in none.
+
+**Decision.**
+- A forced submission's stop reason is `submitted_at_budget:<limit>` (for example `max_steps`).
+- `eval --max-seconds` sets the time limit.
+- The 30 cases were re-run with 50 queries and 40 minutes. The default stays 25 queries: Sonnet never needed more,
+  and with 50, Qwen ran into the 400k prompt-token limit instead (11 of 30) for a gain within noise (see
+  `sop_results.md`).
 ---
 
 ## Known limitations of simulator v0.1.0
@@ -564,3 +764,6 @@ test:
   seeds (for example, fill rate 98.8–99.0%).
 - The alert always concerns shipments below plan. Causes that mainly show up as excess inventory
   (such as an upward forecast bias) still appear, because shipments fall short of an inflated plan.
+  (Phase 4: v2 cases can also alert on orders above plan, ADR-027.)
+- Phase 4: the structural drivers' sizes and frequencies are guesses, not calibrated against the business. Total
+  error reaches 12-18%, not the 20% the business reports.

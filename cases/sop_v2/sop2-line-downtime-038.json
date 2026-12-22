@@ -1,0 +1,59 @@
+{
+  "case_id": "sop2-line-downtime-038",
+  "seed": 499678859,
+  "tier": "T2",
+  "split": "dev",
+  "interventions": [
+    {
+      "template": "line_downtime",
+      "params": {
+        "line": 1,
+        "start_week": 98,
+        "duration_weeks": 1,
+        "availability": 0.85
+      }
+    }
+  ],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "incident",
+  "background": [
+    {
+      "driver": "promo_uplift_miss",
+      "params": {
+        "family": 0,
+        "expected": 0.3,
+        "actual": 0.05,
+        "weeks": [
+          5,
+          11,
+          17,
+          23,
+          29,
+          35,
+          41,
+          47,
+          53,
+          59,
+          65,
+          71,
+          77,
+          83,
+          89,
+          95,
+          101
+        ]
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": "not_detectable"
+}

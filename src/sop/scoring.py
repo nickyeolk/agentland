@@ -28,8 +28,11 @@ OBSERVED_TABLES = (
     "products", "customers", "suppliers", "components", "bom", "lines", "lanes", "promotions",
     "master_data_history", "sales_orders", "forecast", "production_plan", "production_actual", "line_status",
     "inventory", "component_inventory", "purchase_orders", "supplier_deliveries", "transfers", "sop_alerts",
-    "documents",
+    "documents", "forecast_statistical", "investigation_request",
 )
+# Chronic questions: names that describe the same structural driver (ADR-028)
+CHRONIC_ALIASES = {"forecast_bias": "optimistic_override", "promo_pull_forward": "unplanned_local_promos"}
+MATERIAL_DRIVER_POINTS = 1.0  # a chronic driver must be named if it accounts for at least 1 point of WMAPE
 
 
 def tables_in_sql(sql: str) -> set[str]:
@@ -47,9 +50,17 @@ def score_cause(c, key: dict) -> dict:
             "partial": 0.2 * cat + 0.4 * tpl + 0.3 * ent + 0.1 * bool(timing)}
 
 
+def matches(c, key: dict, aliases: dict | None = None) -> bool:
+    tpl = (aliases or {}).get(c.template, c.template)
+    return tpl == key["template"] and entity_matches(c.entity, key["entity"])
+
+
 def score(diag: Diagnosis | None, answer_key: dict, case_dir=None, queries: list[str] | None = None) -> dict:
     """Score one diagnosis. `queries` is every SQL the investigator ran (for trajectory metrics)."""
-    out: dict = {"valid_output": diag is not None}
+    if answer_key.get("kind") == "chronic":
+        return score_chronic(diag, answer_key, case_dir, queries)
+    out: dict = {"valid_output": diag is not None, "kind": answer_key.get("kind", "incident"),
+                 "solvability": answer_key.get("solvability") or "solvable"}
     if diag is None:  # no valid diagnosis (crash, timeout, budget): wrong, never a false alarm, a miss on cause cases
         nc = answer_key["no_cause"]
         out.update(correct=False, partial=0.0, in_top3=False, false_alarm=False if nc else None,
@@ -58,8 +69,30 @@ def score(diag: Diagnosis | None, answer_key: dict, case_dir=None, queries: list
             out.update(trajectory(queries, answer_key))
         return out
     claimed = [c for c in diag.causes if c.confidence >= 0.3] if not diag.no_cause_found else []
+    # phase 4: naming a background driver (the usual error) is neither credited nor penalised (ADR-029)
+    background = answer_key.get("background") or []
+    truth = answer_key["causes"][:1]
+    named_background = [c for c in claimed if any(matches(c, b, CHRONIC_ALIASES) for b in background)
+                        and not any(matches(c, k) for k in truth)]
+    claimed = [c for c in claimed if c not in named_background]
     out["claimed_causes"] = len(claimed)
-    if answer_key["no_cause"]:
+    out["background_named"] = len(named_background)
+    solv = out["solvability"]
+    if not answer_key["no_cause"] and solv in ("not_detectable", "ambiguous"):
+        key = answer_key["causes"][0]
+        keys = [key] + list(answer_key.get("accepted_alternatives") or [])
+        hit = [any(matches(c, k) for k in keys) for c in claimed[:3]]
+        if solv == "not_detectable":
+            out["correct"] = bool(not claimed or (hit and hit[0]))
+        else:
+            out["correct"] = bool(hit and hit[0])
+        top = score_cause(claimed[0], key) if claimed else None
+        out["partial"] = 1.0 if out["correct"] else (round(top["partial"], 2) if top else 0.0)
+        out["top"] = top
+        out["in_top3"] = out["correct"] or any(hit)
+        out["false_alarm"] = None
+        out["missed"] = None if solv == "not_detectable" else not claimed
+    elif answer_key["no_cause"]:
         out["correct"] = bool(diag.no_cause_found or not claimed)
         out["partial"] = 1.0 if out["correct"] else 0.0
         out["in_top3"] = out["correct"]
@@ -75,6 +108,55 @@ def score(diag: Diagnosis | None, answer_key: dict, case_dir=None, queries: list
         out["in_top3"] = any(p["template"] and p["entity"] for p in per)
         out["false_alarm"] = None
         out["missed"] = not claimed
+    if case_dir is not None:
+        out.update(evidence_validity(diag, case_dir))
+    if queries is not None:
+        out.update(trajectory(queries, answer_key))
+    return out
+
+
+def score_chronic(diag: Diagnosis | None, answer_key: dict, case_dir=None, queries: list[str] | None = None) -> dict:
+    """Chronic forecast-error questions (ADR-028).
+
+    - correct: every material driver (>= 1 point of WMAPE) is named, and no driver is named that is not there.
+    - driver_recall / false_drivers: over material drivers, and over every claimed driver.
+    - contribution_mae: mean absolute error, in points, of the stated contributions of the material drivers (an
+      unnamed driver, or one named without a number, counts its whole contribution as error).
+    - partial: 0.6 recall + 0.2 no false drivers + 0.2 contribution accuracy.
+    """
+    keys = answer_key["causes"]
+    material = [k for k in keys if k["contribution_pct_points"] >= MATERIAL_DRIVER_POINTS]
+    out: dict = {"valid_output": diag is not None, "kind": "chronic",
+                 "solvability": answer_key.get("solvability") or "solvable", "false_alarm": None,
+                 "material_drivers": len(material)}
+    if diag is None:
+        out.update(correct=False, partial=0.0, in_top3=False, missed=True, claimed_causes=0, driver_recall=0.0,
+                   false_drivers=0, contribution_mae=round(float(np.mean([k["contribution_pct_points"]
+                                                                          for k in material] or [0])), 2))
+        if queries is not None:
+            out.update(trajectory(queries, answer_key))
+        return out
+    claimed = [c for c in diag.causes if c.confidence >= 0.3] if not diag.no_cause_found else []
+    out["claimed_causes"] = len(claimed)
+    errors, found = [], 0
+    for k in material:
+        c = next((c for c in claimed if matches(c, k, CHRONIC_ALIASES)), None)
+        if c is not None:
+            found += 1
+        stated = c.contribution_pct_points if c is not None else None
+        errors.append(abs(stated - k["contribution_pct_points"]) if stated is not None else k["contribution_pct_points"])
+    false = [c for c in claimed if not any(matches(c, k, CHRONIC_ALIASES) for k in keys)]
+    recall = found / len(material) if material else 1.0
+    mae = float(np.mean(errors)) if errors else 0.0
+    scale = max(1.0, float(np.mean([k["contribution_pct_points"] for k in material] or [1.0])))
+    out.update(
+        driver_recall=round(recall, 2), false_drivers=len(false), contribution_mae=round(mae, 2),
+        correct=bool(recall == 1.0 and not false),
+        partial=round(0.6 * recall + 0.2 * (not false) + 0.2 * max(0.0, 1 - mae / scale), 2),
+        in_top3=recall == 1.0, missed=found == 0,
+    )
+    if diag.noise_floor_pct is not None:
+        out["noise_floor_error"] = round(abs(diag.noise_floor_pct - answer_key["noise_floor_pct"]), 2)
     if case_dir is not None:
         out.update(evidence_validity(diag, case_dir))
     if queries is not None:
@@ -106,7 +188,8 @@ def trajectory(queries: list[str], answer_key: dict) -> dict:
     out = {"tables_queried": sorted(touched), "queries": len(queries),
            "duplicate_queries": len(queries) - len({" ".join(q.split()).lower() for q in queries})}
     if not answer_key["no_cause"]:
-        want = {t.split(".")[0] for t in answer_key["causes"][0]["evidence_tables"]}
+        want = {t.split(".")[0] for c in answer_key["causes"][: (len(answer_key["causes"]) if
+                answer_key.get("kind") == "chronic" else 1)] for t in c["evidence_tables"]}
         out["evidence_table_coverage"] = round(len(want & touched) / len(want), 2)
     herring_tokens = set()
     for h in answer_key.get("red_herrings", []):
@@ -142,10 +225,17 @@ def aggregate(rows: list[dict]) -> dict:
         correct = [float(r["score"]["correct"]) for r in rs]
         partial = [float(r["score"]["partial"]) for r in rs]
         t0 = [r for r in rs if r["tier"] == "T0"]
-        causes = [r for r in rs if r["tier"] != "T0"]
+        causes = [r for r in rs if r["tier"] != "T0" and r["score"].get("missed") is not None]
         ev = [r["score"]["evidence_valid"] for r in rs if r["score"].get("evidence_valid") is not None]
         cov = [r["score"]["evidence_table_coverage"] for r in rs if "evidence_table_coverage" in r["score"]]
+        chronic = [r for r in rs if r["score"].get("kind") == "chronic"]
+        extra = {}
+        if chronic:
+            extra = {"driver_recall": _mean([r["score"].get("driver_recall") for r in chronic]),
+                     "false_drivers": _mean([r["score"].get("false_drivers") for r in chronic]),
+                     "contribution_mae": _mean([r["score"].get("contribution_mae") for r in chronic])}
         return {
+            **extra,
             "n": len(rs),
             "accuracy": round(float(np.mean(correct)), 3),
             "accuracy_ci": _bootstrap(correct),
@@ -164,8 +254,14 @@ def aggregate(rows: list[dict]) -> dict:
                                            for r in rs])), 0),
         }
 
+    for r in rows:  # phase 4 dimensions live in the score for results stored before they existed
+        r.setdefault("kind", r["score"].get("kind", "incident"))
+        r.setdefault("solvability", r["score"].get("solvability", "solvable"))
     out = {"overall": summarise(rows)}
-    for dim in ("tier", "split", "category"):
+    dims = ["tier", "split", "category"]
+    if any(r["kind"] == "chronic" or r["solvability"] != "solvable" for r in rows):
+        dims += ["kind", "solvability"]
+    for dim in dims:
         groups = defaultdict(list)
         for r in rows:
             groups[r[dim]].append(r)

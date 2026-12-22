@@ -1,0 +1,58 @@
+{
+  "case_id": "sop2-no-cause-045",
+  "seed": 195211596,
+  "tier": "T0",
+  "split": "test",
+  "interventions": [],
+  "red_herrings": [
+    "late_delivery"
+  ],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "incident",
+  "background": [
+    {
+      "driver": "sales_sandbagging",
+      "params": {
+        "region": 0,
+        "cut": 0.3
+      }
+    },
+    {
+      "driver": "promo_uplift_miss",
+      "params": {
+        "family": 1,
+        "expected": 0.3,
+        "actual": 0.05,
+        "weeks": [
+          3,
+          9,
+          15,
+          21,
+          27,
+          33,
+          39,
+          45,
+          51,
+          57,
+          63,
+          69,
+          75,
+          81,
+          87,
+          93,
+          99
+        ]
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": "solvable"
+}

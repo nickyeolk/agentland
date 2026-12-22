@@ -1,0 +1,580 @@
+{
+  "case_id": "sop2-promo-uplift-miss-019",
+  "seed": 409551857,
+  "tier": "T1",
+  "split": "dev",
+  "interventions": [
+    {
+      "template": "promo_uplift_miss",
+      "params": {
+        "family": 2,
+        "region": 2,
+        "start_week": 101,
+        "expected": 0.4,
+        "actual": 0.0
+      }
+    }
+  ],
+  "red_herrings": [],
+  "include_hint_documents": true,
+  "base_config": "company_v1",
+  "sim_version": "0.1.0",
+  "case_set": "v2",
+  "kind": "incident",
+  "background": [
+    {
+      "driver": "unplanned_local_promos",
+      "params": {
+        "region": 0,
+        "uplift": 1.5,
+        "dip": 0.5,
+        "events": [
+          {
+            "customer": 1,
+            "family": 1,
+            "start_week": 2
+          },
+          {
+            "customer": 1,
+            "family": 0,
+            "start_week": 5
+          },
+          {
+            "customer": 1,
+            "family": 0,
+            "start_week": 10
+          },
+          {
+            "customer": 1,
+            "family": 3,
+            "start_week": 13
+          },
+          {
+            "customer": 1,
+            "family": 0,
+            "start_week": 18
+          },
+          {
+            "customer": 1,
+            "family": 2,
+            "start_week": 23
+          },
+          {
+            "customer": 1,
+            "family": 1,
+            "start_week": 26
+          },
+          {
+            "customer": 1,
+            "family": 3,
+            "start_week": 31
+          },
+          {
+            "customer": 1,
+            "family": 2,
+            "start_week": 36
+          },
+          {
+            "customer": 1,
+            "family": 3,
+            "start_week": 41
+          },
+          {
+            "customer": 1,
+            "family": 1,
+            "start_week": 45
+          },
+          {
+            "customer": 1,
+            "family": 2,
+            "start_week": 49
+          },
+          {
+            "customer": 1,
+            "family": 0,
+            "start_week": 52
+          },
+          {
+            "customer": 1,
+            "family": 2,
+            "start_week": 57
+          },
+          {
+            "customer": 1,
+            "family": 1,
+            "start_week": 60
+          },
+          {
+            "customer": 1,
+            "family": 0,
+            "start_week": 64
+          },
+          {
+            "customer": 1,
+            "family": 0,
+            "start_week": 69
+          },
+          {
+            "customer": 1,
+            "family": 0,
+            "start_week": 73
+          },
+          {
+            "customer": 1,
+            "family": 3,
+            "start_week": 76
+          },
+          {
+            "customer": 1,
+            "family": 2,
+            "start_week": 81
+          },
+          {
+            "customer": 1,
+            "family": 1,
+            "start_week": 85
+          },
+          {
+            "customer": 1,
+            "family": 0,
+            "start_week": 89
+          },
+          {
+            "customer": 1,
+            "family": 3,
+            "start_week": 92
+          },
+          {
+            "customer": 1,
+            "family": 1,
+            "start_week": 96
+          },
+          {
+            "customer": 1,
+            "family": 1,
+            "start_week": 100
+          },
+          {
+            "customer": 2,
+            "family": 3,
+            "start_week": 3
+          },
+          {
+            "customer": 2,
+            "family": 1,
+            "start_week": 8
+          },
+          {
+            "customer": 2,
+            "family": 0,
+            "start_week": 12
+          },
+          {
+            "customer": 2,
+            "family": 1,
+            "start_week": 16
+          },
+          {
+            "customer": 2,
+            "family": 0,
+            "start_week": 21
+          },
+          {
+            "customer": 2,
+            "family": 1,
+            "start_week": 26
+          },
+          {
+            "customer": 2,
+            "family": 0,
+            "start_week": 30
+          },
+          {
+            "customer": 2,
+            "family": 1,
+            "start_week": 33
+          },
+          {
+            "customer": 2,
+            "family": 1,
+            "start_week": 36
+          },
+          {
+            "customer": 2,
+            "family": 3,
+            "start_week": 40
+          },
+          {
+            "customer": 2,
+            "family": 1,
+            "start_week": 45
+          },
+          {
+            "customer": 2,
+            "family": 3,
+            "start_week": 50
+          },
+          {
+            "customer": 2,
+            "family": 2,
+            "start_week": 55
+          },
+          {
+            "customer": 2,
+            "family": 0,
+            "start_week": 59
+          },
+          {
+            "customer": 2,
+            "family": 0,
+            "start_week": 62
+          },
+          {
+            "customer": 2,
+            "family": 3,
+            "start_week": 67
+          },
+          {
+            "customer": 2,
+            "family": 0,
+            "start_week": 71
+          },
+          {
+            "customer": 2,
+            "family": 3,
+            "start_week": 74
+          },
+          {
+            "customer": 2,
+            "family": 0,
+            "start_week": 79
+          },
+          {
+            "customer": 2,
+            "family": 2,
+            "start_week": 84
+          },
+          {
+            "customer": 2,
+            "family": 3,
+            "start_week": 89
+          },
+          {
+            "customer": 2,
+            "family": 2,
+            "start_week": 93
+          },
+          {
+            "customer": 2,
+            "family": 1,
+            "start_week": 98
+          },
+          {
+            "customer": 2,
+            "family": 2,
+            "start_week": 101
+          },
+          {
+            "customer": 3,
+            "family": 3,
+            "start_week": 2
+          },
+          {
+            "customer": 3,
+            "family": 2,
+            "start_week": 5
+          },
+          {
+            "customer": 3,
+            "family": 0,
+            "start_week": 8
+          },
+          {
+            "customer": 3,
+            "family": 3,
+            "start_week": 12
+          },
+          {
+            "customer": 3,
+            "family": 3,
+            "start_week": 15
+          },
+          {
+            "customer": 3,
+            "family": 2,
+            "start_week": 19
+          },
+          {
+            "customer": 3,
+            "family": 3,
+            "start_week": 22
+          },
+          {
+            "customer": 3,
+            "family": 0,
+            "start_week": 25
+          },
+          {
+            "customer": 3,
+            "family": 2,
+            "start_week": 28
+          },
+          {
+            "customer": 3,
+            "family": 1,
+            "start_week": 33
+          },
+          {
+            "customer": 3,
+            "family": 2,
+            "start_week": 37
+          },
+          {
+            "customer": 3,
+            "family": 3,
+            "start_week": 41
+          },
+          {
+            "customer": 3,
+            "family": 0,
+            "start_week": 45
+          },
+          {
+            "customer": 3,
+            "family": 1,
+            "start_week": 50
+          },
+          {
+            "customer": 3,
+            "family": 0,
+            "start_week": 53
+          },
+          {
+            "customer": 3,
+            "family": 0,
+            "start_week": 57
+          },
+          {
+            "customer": 3,
+            "family": 1,
+            "start_week": 60
+          },
+          {
+            "customer": 3,
+            "family": 0,
+            "start_week": 63
+          },
+          {
+            "customer": 3,
+            "family": 3,
+            "start_week": 67
+          },
+          {
+            "customer": 3,
+            "family": 2,
+            "start_week": 72
+          },
+          {
+            "customer": 3,
+            "family": 1,
+            "start_week": 77
+          },
+          {
+            "customer": 3,
+            "family": 1,
+            "start_week": 81
+          },
+          {
+            "customer": 3,
+            "family": 1,
+            "start_week": 85
+          },
+          {
+            "customer": 3,
+            "family": 3,
+            "start_week": 89
+          },
+          {
+            "customer": 3,
+            "family": 2,
+            "start_week": 93
+          },
+          {
+            "customer": 3,
+            "family": 2,
+            "start_week": 96
+          },
+          {
+            "customer": 3,
+            "family": 2,
+            "start_week": 99
+          },
+          {
+            "customer": 4,
+            "family": 2,
+            "start_week": 6
+          },
+          {
+            "customer": 4,
+            "family": 0,
+            "start_week": 9
+          },
+          {
+            "customer": 4,
+            "family": 3,
+            "start_week": 14
+          },
+          {
+            "customer": 4,
+            "family": 0,
+            "start_week": 18
+          },
+          {
+            "customer": 4,
+            "family": 1,
+            "start_week": 23
+          },
+          {
+            "customer": 4,
+            "family": 0,
+            "start_week": 26
+          },
+          {
+            "customer": 4,
+            "family": 2,
+            "start_week": 31
+          },
+          {
+            "customer": 4,
+            "family": 3,
+            "start_week": 34
+          },
+          {
+            "customer": 4,
+            "family": 0,
+            "start_week": 37
+          },
+          {
+            "customer": 4,
+            "family": 1,
+            "start_week": 42
+          },
+          {
+            "customer": 4,
+            "family": 2,
+            "start_week": 46
+          },
+          {
+            "customer": 4,
+            "family": 0,
+            "start_week": 49
+          },
+          {
+            "customer": 4,
+            "family": 2,
+            "start_week": 53
+          },
+          {
+            "customer": 4,
+            "family": 2,
+            "start_week": 57
+          },
+          {
+            "customer": 4,
+            "family": 3,
+            "start_week": 61
+          },
+          {
+            "customer": 4,
+            "family": 1,
+            "start_week": 64
+          },
+          {
+            "customer": 4,
+            "family": 3,
+            "start_week": 67
+          },
+          {
+            "customer": 4,
+            "family": 3,
+            "start_week": 70
+          },
+          {
+            "customer": 4,
+            "family": 2,
+            "start_week": 74
+          },
+          {
+            "customer": 4,
+            "family": 1,
+            "start_week": 77
+          },
+          {
+            "customer": 4,
+            "family": 3,
+            "start_week": 80
+          },
+          {
+            "customer": 4,
+            "family": 1,
+            "start_week": 85
+          },
+          {
+            "customer": 4,
+            "family": 0,
+            "start_week": 89
+          },
+          {
+            "customer": 4,
+            "family": 1,
+            "start_week": 93
+          },
+          {
+            "customer": 4,
+            "family": 1,
+            "start_week": 97
+          },
+          {
+            "customer": 4,
+            "family": 2,
+            "start_week": 100
+          }
+        ]
+      }
+    },
+    {
+      "driver": "promo_uplift_miss",
+      "params": {
+        "family": 3,
+        "expected": 0.3,
+        "actual": 0.05,
+        "weeks": [
+          3,
+          9,
+          15,
+          21,
+          27,
+          33,
+          39,
+          45,
+          51,
+          57,
+          63,
+          69,
+          75,
+          81,
+          87,
+          93,
+          99
+        ]
+      }
+    }
+  ],
+  "routine_overrides": true,
+  "alert_sides": [
+    "short",
+    "over"
+  ],
+  "accepted_alternatives": [],
+  "solvability": "solvable"
+}

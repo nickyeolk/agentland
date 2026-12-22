@@ -1,6 +1,6 @@
 # S&OP investigator: simulation and evaluation plan
 
-**Status (2026-12-21):** phases 1-3 are built. Decisions are in [decisions.md](decisions.md); the
+**Status (2026-12-22):** phases 1-4 are built (phase 4 as in section 12: case set v2). Decisions are in [decisions.md](decisions.md); the
 first comparison of pipeline, pipeline with critic and agent is in [sop_results.md](sop_results.md).
 
 Draft outline, 2026-12-20. Companion to
@@ -267,7 +267,7 @@ condition for moving on.
 | **1. Simulator** | Simulated company, `observed` / `sim_internal` schemas, 5–6 templates, case generator, twin runs | Simulator versioning, determinism test, access-boundary test, simulator KPI dashboard | An expert finds the simulated history plausible; twin runs reproduce exactly |
 | **2. Baseline and golden set** | Pipeline variant P; about 100 cases across T0–T3 | Scoring harness, golden set v1 (E1), CI gate on regressions (E2), end-to-end tracing (O1–O3), cost per case (O5) | P is scored on every case; CI blocks a deliberately broken change |
 | **3. Agent** | Agent variant A with read-only tools and budgets; P+C variant | Trajectory evals (E4), consistency runs (E5), step and token limits (L3), least-privilege tool registry and audit (G1, O6), architecture leaderboard (I6) | First headline chart: P, P+C and A on the same cases |
-| **4. Improve** | Prompt, tool and retrieval improvements; T4 cases and held-out templates | Error analysis on about 100 traces → failure taxonomy (E8); expert labelling and judge calibration (E6, E7); prompt versioning (I1); failed trace → regression case (I4); model benchmark through LiteLLM aliases (B1–B4) | Measurable gain on the test split without losing ground on held-out templates |
+| **4. Improve** | Realistic forecast error from structural drivers; chronic forecast-error questions; new incident causes; solvability labels (section 12) | Error analysis on about 100 traces → failure taxonomy (E8); expert labelling and judge calibration (E6, E7); prompt versioning (I1); failed trace → regression case (I4); model benchmark through LiteLLM aliases (B1–B4) | Measurable gain on the test split without losing ground on held-out templates |
 | **5. Remediation** | Action menu, `run_scenario` tool, next-cycle scoring | Human approval before an action is "executed" into the simulator (G2), approval metrics (M6), uplift and regret | Agent's recommendations beat doing nothing; regret is reported |
 | **6. Operate** | The simulator runs continuously: each simulated week produces new alerts, like live traffic | Online evals with an exact answer key (M2), dashboards and SLOs (M1), budgets (M4), feedback (M3), drift detection tested by deliberately shifting the template mix or adding an unseen template (M5), canary and rollback of agent versions (D1–D4), load and fault-injection tests (L1, L2), red-team tier T5 (E10, G4), PII checks on documents (G3) | Drift alarms fire when the mix shifts; a bad release is caught by canary and rolled back |
 | **7. Extend** (optional) | Multi-cycle closed loop; financial-close and FP&A variance cases on the same company | Multi-agent hand-off evals if sub-agents are added | Decided after phase 6 |
@@ -333,3 +333,106 @@ The support-triage domain stays as a smoke test.
 3. Golden-set size for phase 2 (about 100 cases suggested) and the eval budget per run.
 4. Order relative to the financial-crime investigator: S&OP first, or both sharing the phase 0–2
    Agent Ops foundations.
+
+---
+
+## 12. Phase 4: realistic forecast error and two kinds of question
+
+Added 2026-12-22, after the phase 2-3 comparison ([sop_results.md](sop_results.md)) showed golden set v1
+is too easy for the LLM variants, and after review with the business.
+
+### 12.1 What the business told us
+
+- Demand forecasts are off by about 20% on average. The simulator's company is off by about 5% at region ×
+  family × week (11% at region × product), so every investigator has had an easier job than a real one.
+- That 20% is not to be accepted as natural variability. The business wants to know *why* it is 20%.
+- Failure modes it sees: sales sandbagging, competitor attacks, promotions that deliver a different uplift
+  from the one planned, and local trade promotions that planning never hears about.
+
+### 12.2 Two questions, one company
+
+| | Incident (golden set v1, extended) | Chronic forecast error (new) |
+|---|---|---|
+| Question | "Why did Snacks in NORTH miss plan in weeks 100-103?" | "Why is our forecast about N% off over the last year, and how much is each reason worth?" |
+| Trigger | An S&OP alert on one cell | A standing accuracy number |
+| Kind of cause | One event, starting at a week | Structural drivers that recur every cycle, several at once |
+| Answer | The cause, ranked, with evidence | Each driver with its contribution in points of error, plus the share that is noise |
+| Grading | Right or wrong cause | Drivers found, false drivers, error on each contribution |
+
+### 12.3 Where the extra error comes from
+
+The current random noise stays as it is (demand noise σ = 0.22 per customer, product and week). The extra
+error is built from named **structural drivers**, each a knob on the simulator that can be switched off:
+
+| Driver | What happens | Fingerprint |
+|---|---|---|
+| `optimistic_override` | Sales raise the final forecast above the statistical one for a family in a region, every cycle | Final above statistical; persistent over-forecast |
+| `sales_sandbagging` | Sales cut the final forecast below the statistical one, every cycle | Final below statistical; persistent under-forecast; low fill rate |
+| `unplanned_local_promos` | Regional chains in one region run short promotions on one family every few weeks; planning never hears about them | Spikes then dips, concentrated in a few customers, on weeks with no planned promotion |
+| `promo_uplift_miss` | Planned promotions for a family deliver a different uplift from the 30% planning assumes | Errors concentrated in planned promotion weeks, all the same sign |
+| `seasonality_not_modelled` (held out) | Planning uses a flat seasonal profile for a family that is seasonal | Errors that swing with the time of year, persisting for weeks |
+
+The forecast table gains a statistical layer (`forecast_statistical`) next to the final consensus forecast,
+so overrides can be measured (forecast value added). Routine overrides, small and unbiased, are added to
+every v2 case so that not every override is a problem.
+
+### 12.4 How an investigation separates the two sources
+
+Structural drivers persist and recur; incidents are a break from what is normal. They differ in when they
+hit, where they show up and which table shows them.
+
+**Incident, on a realistic background**
+1. Establish what is normal for the cell: its usual bias and spread of error, and its recurring patterns.
+2. Is this gap outside that range? If not, "nothing new: within this cell's usual error" is a correct answer.
+3. If it is, explain the excess, not the whole gap. Gap = usual bias + recurring drivers active this window
+   + the incident + noise.
+4. Look for the new cause, comparing against the cell's own history rather than against zero.
+
+**Chronic**
+1. Split the error into bias and spread.
+2. Segment it: family, region, customer; promotion weeks against normal weeks; statistical against final.
+3. Check whether errors persist from week to week (seasonality, slow reaction).
+4. Read the documents for context.
+5. Size each driver; the unexplained remainder is the estimated noise floor.
+
+### 12.5 Answer keys
+
+- **Incident:** as before, from twin runs. The case's structural drivers are applied to both twins and
+  listed in the key as `background`; naming them is neither credited nor penalised.
+- **Chronic:** each driver's contribution is measured by switching drivers off. With up to 3 drivers, every
+  subset is simulated and the contribution is the Shapley value (the average drop in error from removing it,
+  over every order of removal), so interacting drivers share credit fairly. The noise floor is the error with
+  every driver off.
+- **Solvability**, per incident case, from the signal-to-noise ratio: the cause's effect on the alert cell
+  divided by the cell's normal spread (standard deviation of its gap over cycles 52-96).
+  - `solvable`: ratio ≥ 2 (`marginal` between 1 and 2, still graded as solvable).
+  - `not_detectable`: ratio < 1. "Within normal error" is correct; so is naming the true cause.
+  - `ambiguous`: look-alikes with nothing in the data to separate them (a competitor's entry with no news
+    item is indistinguishable from a general fall in demand). Naming the true cause or an accepted
+    alternative is correct.
+
+### 12.6 New incident causes
+
+| Cause | What happens | Look-alike |
+|---|---|---|
+| `competitor_entry` | Orders fall across most customers of one family in one region | `forecast_bias` (forecast up, orders flat), `lost_customer` (one customer) |
+| `promo_uplift_miss` | A planned promotion in the alert weeks delivers almost no uplift | `promo_pull_forward` (unplanned) |
+| `sales_sandbagging` | Sales cut the final forecast for a cell from one cycle on; orders run above plan | needs an over-plan alert |
+
+Alerts in v2 fire on either side of the plan: shipments below plan, or orders above plan (lost sales and
+expediting). The cell with the largest deviation from its own history raises the alert.
+
+### 12.7 Case set v2 and what each variant gets
+
+- About 50 cases in `cases/sop_v2/`: chronic cases with 1-3 drivers; the v1 incident causes and the three new
+  ones on a background of 1-2 drivers; no-cause cases on a background; ambiguous and not-detectable cases.
+  Golden set v1 is kept frozen for the regression gate.
+- P gets a fixed chronic analysis tree (bias by cell, forecast value added, promotion weeks, customer spikes)
+  but no rule for the held-out `seasonality_not_modelled` or the new incident causes. P+C can ask for the
+  library's extra analyses. A gets the new tables and the question; its prompt explains both question kinds.
+
+### 12.8 Exit criteria
+
+- v2 cases are material, deterministic and leak-free (the phase-1 checks pass on v2).
+- The chronic answer key's contributions add up to total error minus the noise floor.
+- P, P+C and A are compared on v2, with results by question kind and solvability.
